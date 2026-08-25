@@ -17,14 +17,12 @@
   import type { WorkerIn, WorkerOut } from '$lib/evolution.worker';
 
   let worker: Worker | null = null;
+  let runSeq = 0;
 
-  function ensureWorker() {
-    if (worker) return worker;
-    worker = new Worker(new URL('$lib/evolution.worker.ts', import.meta.url), {
-      type: 'module',
-    });
-    worker.onmessage = (ev: MessageEvent<WorkerOut>) => {
+  function bindWorker(w: Worker, seq: number) {
+    w.onmessage = (ev: MessageEvent<WorkerOut>) => {
       const msg = ev.data;
+      if (seq !== runSeq) return;
       if (msg.type === 'status') {
         statusMessage.set(msg.message);
       } else if (msg.type === 'generation') {
@@ -50,14 +48,16 @@
         selected.set(best);
         if (best?.fitness.replay) bestReplay.set(best.fitness.replay);
         if (msg.reasoning.length) {
-          reasoningLog.update((log) => [
-            ...msg.reasoning.map((r) => ({
-              generation: msg.generation,
-              genotypeId: r.genotypeId,
-              reasoning: r.reasoning,
-            })),
-            ...log,
-          ].slice(0, 40));
+          reasoningLog.update((log) =>
+            [
+              ...msg.reasoning.map((r) => ({
+                generation: msg.generation,
+                genotypeId: r.genotypeId,
+                reasoning: r.reasoning,
+              })),
+              ...log,
+            ].slice(0, 40),
+          );
         }
         statusMessage.set(`Generation ${msg.generation} — best ${msg.bestFitness.toFixed(3)}`);
       } else if (msg.type === 'done') {
@@ -68,13 +68,23 @@
         statusMessage.set(`Done — best fitness ${msg.best.fitness.scalarFitness.toFixed(4)}`);
       } else if (msg.type === 'error') {
         running.set(false);
+        if (msg.message === 'Aborted') {
+          statusMessage.set('Stopped');
+          return;
+        }
         statusMessage.set(`Error: ${msg.message}`);
       }
     };
-    return worker;
+  }
+
+  function killWorker() {
+    runSeq += 1;
+    worker?.terminate();
+    worker = null;
   }
 
   function startRun() {
+    killWorker();
     fitnessHistory.set([]);
     reasoningLog.set([]);
     bestReplay.set(null);
@@ -83,16 +93,22 @@
     currentGeneration.set(0);
     running.set(true);
     statusMessage.set('Starting…');
-    const w = ensureWorker();
+
     const cfg = $setup;
+    const seq = runSeq;
+    worker = new Worker(new URL('$lib/evolution.worker.ts', import.meta.url), {
+      type: 'module',
+    });
+    bindWorker(worker, seq);
+
     const msg: WorkerIn = {
       type: 'start',
       config: {
         taskId: cfg.taskId,
         encoding: cfg.encoding,
-        populationSize: cfg.populationSize,
-        generations: cfg.generations,
-        seed: cfg.seed,
+        populationSize: Math.max(4, Math.min(64, Number(cfg.populationSize) || 10)),
+        generations: Math.max(1, Math.min(100, Number(cfg.generations) || 8)),
+        seed: Number(cfg.seed) || 0,
         mutation: cfg.mutation,
         crossover: cfg.crossover,
         selection: cfg.selection,
@@ -100,13 +116,13 @@
         llmBaseUrl: cfg.llmBaseUrl,
       },
     };
-    w.postMessage(msg);
+    worker.postMessage(msg);
   }
 
   function stopRun() {
-    worker?.postMessage({ type: 'stop' } satisfies WorkerIn);
+    killWorker();
     running.set(false);
-    statusMessage.set('Stopped');
+    statusMessage.set('Stopped — change settings and start again');
   }
 
   function selectCreature(c: ScoredGenotype) {
@@ -152,7 +168,7 @@
     <h2>Run setup</h2>
     <label>
       Task
-      <select bind:value={$setup.taskId}>
+      <select bind:value={$setup.taskId} disabled={$running}>
         <option value="walk">Walk (distance)</option>
         <option value="jump">Jump (height)</option>
         <option value="reach">Reach target</option>
@@ -161,14 +177,14 @@
     </label>
     <label>
       Encoding
-      <select bind:value={$setup.encoding}>
+      <select bind:value={$setup.encoding} disabled={$running}>
         <option value="direct-graph">Direct graph (Sims)</option>
         <option value="cppn">CPPN / soft-body voxels</option>
       </select>
     </label>
     <label>
       Mutation
-      <select bind:value={$setup.mutation}>
+      <select bind:value={$setup.mutation} disabled={$running}>
         <option value="random">Random GA</option>
         <option value="llm-guided">LLM-guided</option>
         <option value="scheduled">Scheduled hybrid</option>
@@ -176,40 +192,40 @@
     </label>
     <label>
       Crossover
-      <select bind:value={$setup.crossover}>
+      <select bind:value={$setup.crossover} disabled={$running}>
         <option value="subtree">Subtree</option>
         <option value="llm-guided">LLM-guided</option>
       </select>
     </label>
     <label>
       Selection
-      <select bind:value={$setup.selection}>
+      <select bind:value={$setup.selection} disabled={$running}>
         <option value="tournament">Tournament</option>
         <option value="novelty">Novelty search</option>
       </select>
     </label>
     <label>
       Algorithm
-      <select bind:value={$setup.algorithm}>
+      <select bind:value={$setup.algorithm} disabled={$running}>
         <option value="generational">Generational GA</option>
         <option value="map-elites">MAP-Elites</option>
       </select>
     </label>
     <label>
       Population
-      <input type="number" min="4" max="64" bind:value={$setup.populationSize} />
+      <input type="number" min="4" max="64" bind:value={$setup.populationSize} disabled={$running} />
     </label>
     <label>
       Generations
-      <input type="number" min="1" max="100" bind:value={$setup.generations} />
+      <input type="number" min="1" max="100" bind:value={$setup.generations} disabled={$running} />
     </label>
     <label>
       Seed
-      <input type="number" bind:value={$setup.seed} />
+      <input type="number" bind:value={$setup.seed} disabled={$running} />
     </label>
     <label>
       LLM proxy
-      <input type="text" bind:value={$setup.llmBaseUrl} />
+      <input type="text" bind:value={$setup.llmBaseUrl} disabled={$running} />
     </label>
 
     <div class="actions">

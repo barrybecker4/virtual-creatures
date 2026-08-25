@@ -23,6 +23,7 @@ export type WorkerOut =
   | { type: 'status'; message: string };
 
 let abort = false;
+let activeRun = 0;
 
 self.onmessage = async (ev: MessageEvent<WorkerIn>) => {
   const msg = ev.data;
@@ -33,7 +34,11 @@ self.onmessage = async (ev: MessageEvent<WorkerIn>) => {
   if (msg.type !== 'start') return;
 
   abort = false;
-  const post = (data: WorkerOut) => self.postMessage(data);
+  const run = ++activeRun;
+  const post = (data: WorkerOut) => {
+    if (run !== activeRun) return;
+    self.postMessage(data);
+  };
 
   try {
     post({ type: 'status', message: 'Initializing physics…' });
@@ -42,7 +47,7 @@ self.onmessage = async (ev: MessageEvent<WorkerIn>) => {
       concurrency: 2,
       recordBestReplay: true,
       onGeneration: async ({ generation, population, best }) => {
-        if (abort) throw new Error('Aborted');
+        if (abort || run !== activeRun) throw new Error('Aborted');
         const mean =
           population.reduce((s, p) => s + p.fitness.scalarFitness, 0) / population.length;
         const reasoning = population
@@ -74,8 +79,10 @@ self.onmessage = async (ev: MessageEvent<WorkerIn>) => {
       },
     });
 
+    if (run !== activeRun) return;
     post({ type: 'done', best: result.best, population: result.finalPopulation });
   } catch (err) {
+    if (run !== activeRun) return;
     post({ type: 'error', message: err instanceof Error ? err.message : String(err) });
   }
 };
