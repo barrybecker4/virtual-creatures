@@ -1,0 +1,56 @@
+import { writable } from 'svelte/store';
+import type { FitnessResult, Genotype, ScoredGenotype, SimulationFrame } from '@vc/engine';
+
+export interface RunSetup {
+  taskId: 'walk' | 'jump' | 'reach';
+  encoding: 'direct-graph' | 'cppn';
+  mutation: 'random' | 'llm-guided' | 'scheduled';
+  crossover: 'subtree' | 'llm-guided';
+  selection: 'tournament' | 'novelty';
+  algorithm: 'generational' | 'map-elites';
+  populationSize: number;
+  generations: number;
+  seed: number;
+  llmBaseUrl: string;
+}
+
+export interface ReasoningEntry {
+  generation: number;
+  genotypeId: string;
+  reasoning: string;
+}
+
+export interface GenerationSnapshot {
+  generation: number;
+  bestFitness: number;
+  meanFitness: number;
+  population: Array<{
+    id: string;
+    fitness: number;
+    encoding: string;
+  }>;
+}
+
+export const setup = writable<RunSetup>({
+  taskId: 'walk',
+  encoding: 'direct-graph',
+  mutation: 'random',
+  crossover: 'subtree',
+  selection: 'tournament',
+  algorithm: 'generational',
+  populationSize: 10,
+  generations: 8,
+  seed: 42,
+  llmBaseUrl: 'http://127.0.0.1:8787',
+});
+
+export const running = writable(false);
+export const currentGeneration = writable(0);
+export const fitnessHistory = writable<GenerationSnapshot[]>([]);
+export const population = writable<ScoredGenotype[]>([]);
+export const selected = writable<ScoredGenotype | null>(null);
+export const reasoningLog = writable<ReasoningEntry[]>([]);
+export const bestReplay = writable<SimulationFrame[] | null>(null);
+export const statusMessage = writable('Idle');
+
+export type { FitnessResult, Genotype, ScoredGenotype, SimulationFrame };

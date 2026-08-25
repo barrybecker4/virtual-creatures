@@ -1,0 +1,17 @@
+node_modules
+dist
+.svelte-kit
+.wrangler
+.dev.vars
+.env
+.env.*
+!.env.example
+*.log
+.DS_Store
+coverage
+.turbo
+*.local
+packages/worker/.mf
+packages/web/build
+packages/web/.vercel
+.idea

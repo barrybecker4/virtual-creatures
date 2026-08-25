@@ -1,0 +1,344 @@
+import { LLMGenotypeSchema } from '@vc/shared';
+
+export interface Env {
+  DB: D1Database;
+  REPLAYS: R2Bucket;
+  CACHE: KVNamespace;
+  RUNS: DurableObjectNamespace;
+  ANTHROPIC_API_KEY?: string;
+  ANTHROPIC_MODEL: string;
+}
+
+async function sha256(text: string): Promise<string> {
+  const data = new TextEncoder().encode(text);
+  const hash = await crypto.subtle.digest('SHA-256', data);
+  return [...new Uint8Array(hash)].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+const cors = {
+  'access-control-allow-origin': '*',
+  'access-control-allow-methods': 'GET,POST,OPTIONS',
+  'access-control-allow-headers': 'content-type',
+};
+
+function json(data: unknown, status = 200): Response {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: { 'content-type': 'application/json', ...cors },
+  });
+}
+
+export class EvolutionRun implements DurableObject {
+  constructor(
+    private state: DurableObjectState,
+    private env: Env,
+  ) {}
+
+  async fetch(request: Request): Promise<Response> {
+    const url = new URL(request.url);
+    if (request.method === 'GET' && url.pathname === '/status') {
+      const meta = (await this.state.storage.get('meta')) ?? {};
+      return json(meta);
+    }
+    if (request.method === 'POST' && url.pathname === '/advance') {
+      const body = (await request.json()) as { generation: number; bestFitness?: number };
+      await this.state.storage.put('meta', {
+        generation: body.generation,
+        bestFitness: body.bestFitness,
+        updatedAt: new Date().toISOString(),
+      });
+      return json({ ok: true });
+    }
+    if (request.method === 'POST' && url.pathname === '/rate') {
+      // Human-in-the-loop: store user ratings for interactive evolution (Phase 7)
+      const body = (await request.json()) as { ratings: Record<string, number> };
+      await this.state.storage.put('ratings', body.ratings);
+      return json({ ok: true });
+    }
+    return json({ error: 'not found' }, 404);
+  }
+}
+
+async function proxyLLMMutate(env: Env, prompt: string): Promise<Response> {
+  const promptHash = await sha256(prompt);
+  const cached = await env.CACHE.get(`llm:${promptHash}`, 'json');
+  if (cached) return json({ edit: cached, cached: true });
+
+  if (!env.ANTHROPIC_API_KEY) {
+    // Deterministic stub so local/dev evolution can exercise the LLM path without a key
+    const stub = {
+      nodes: [
+        {
+          id: 'stub-root',
+          shape: 'box' as const,
+          dimensions: [0.4, 0.5, 0.3] as [number, number, number],
+          joint: { type: 'fixed' as const, limits: [0, 0] as [number, number] },
+          children: ['stub-leg'],
+        },
+        {
+          id: 'stub-leg',
+          shape: 'capsule' as const,
+          dimensions: [0.12, 0.4, 0.12] as [number, number, number],
+          joint: { type: 'hinge' as const, limits: [-0.8, 0.8] as [number, number] },
+          children: [],
+        },
+      ],
+      rootId: 'stub-root',
+      reasoning: 'Stub LLM response (set ANTHROPIC_API_KEY for real edits)',
+    };
+    const parsed = LLMGenotypeSchema.parse(stub);
+    await env.CACHE.put(`llm:${promptHash}`, JSON.stringify(parsed), { expirationTtl: 3600 });
+    return json({ edit: parsed, cached: false, stub: true });
+  }
+
+  const res = await fetch('https://api.anthropic.com/v1/messages', {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      'x-api-key': env.ANTHROPIC_API_KEY,
+      'anthropic-version': '2023-06-01',
+    },
+    body: JSON.stringify({
+      model: env.ANTHROPIC_MODEL,
+      max_tokens: 2048,
+      messages: [{ role: 'user', content: prompt }],
+    }),
+  });
+
+  if (!res.ok) {
+    return json({ error: await res.text() }, 502);
+  }
+
+  const payload = (await res.json()) as {
+    content: Array<{ type: string; text?: string }>;
+  };
+  const text = payload.content.find((c) => c.type === 'text')?.text ?? '';
+  const match = text.match(/\{[\s\S]*\}/);
+  if (!match) return json({ error: 'No JSON in LLM response', raw: text }, 502);
+
+  let edit;
+  try {
+    edit = LLMGenotypeSchema.parse(JSON.parse(match[0]));
+  } catch (err) {
+    return json({ error: 'Schema validation failed', detail: String(err), raw: text }, 502);
+  }
+
+  await env.CACHE.put(`llm:${promptHash}`, JSON.stringify(edit), { expirationTtl: 3600 });
+  return json({ edit, cached: false });
+}
+
+export default {
+  async fetch(request: Request, env: Env): Promise<Response> {
+    if (request.method === 'OPTIONS') {
+      return new Response(null, { headers: cors });
+    }
+
+    const url = new URL(request.url);
+    const path = url.pathname;
+
+    try {
+      if (path === '/api/health') {
+        return json({ ok: true, service: 'vc-worker' });
+      }
+
+      if (path === '/api/llm/mutate' && request.method === 'POST') {
+        const body = (await request.json()) as { prompt?: string };
+        if (!body.prompt) return json({ error: 'prompt required' }, 400);
+        return proxyLLMMutate(env, body.prompt);
+      }
+
+      if (path === '/api/runs' && request.method === 'POST') {
+        const body = (await request.json()) as Record<string, unknown>;
+        const id = crypto.randomUUID();
+        await env.DB.prepare(
+          `INSERT INTO runs (id, name, task_id, encoding, mutation, crossover, selection, algorithm, population_size, seed, status)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'created')`,
+        )
+          .bind(
+            id,
+            String(body.name ?? 'untitled'),
+            String(body.taskId ?? 'walk'),
+            String(body.encoding ?? 'direct-graph'),
+            String(body.mutation ?? 'random'),
+            String(body.crossover ?? 'subtree'),
+            String(body.selection ?? 'tournament'),
+            String(body.algorithm ?? 'generational'),
+            Number(body.populationSize ?? 32),
+            body.seed != null ? Number(body.seed) : null,
+          )
+          .run();
+
+        const stub = env.RUNS.get(env.RUNS.idFromName(id));
+        await stub.fetch('https://run/advance', {
+          method: 'POST',
+          body: JSON.stringify({ generation: 0 }),
+        });
+
+        return json({ id }, 201);
+      }
+
+      if (path === '/api/runs' && request.method === 'GET') {
+        const { results } = await env.DB.prepare(
+          `SELECT id, name, task_id as taskId, encoding, mutation, crossover, selection, algorithm,
+                  population_size as populationSize, generation, status, created_at as createdAt, best_fitness as bestFitness
+           FROM runs ORDER BY created_at DESC LIMIT 50`,
+        ).all();
+        return json({ runs: results });
+      }
+
+      const runMatch = path.match(/^\/api\/runs\/([^/]+)$/);
+      if (runMatch && request.method === 'GET') {
+        const id = runMatch[1]!;
+        const run = await env.DB.prepare(
+          `SELECT id, name, task_id as taskId, encoding, mutation, crossover, selection, algorithm,
+                  population_size as populationSize, generation, status, created_at as createdAt, best_fitness as bestFitness
+           FROM runs WHERE id = ?`,
+        )
+          .bind(id)
+          .first();
+        if (!run) return json({ error: 'not found' }, 404);
+
+        const { results: leaderboard } = await env.DB.prepare(
+          `SELECT genotype_id as genotypeId, scalar_fitness as scalarFitness, generation
+           FROM fitness_results WHERE run_id = ? ORDER BY scalar_fitness DESC LIMIT 20`,
+        )
+          .bind(id)
+          .all();
+
+        const { results: reasoning } = await env.DB.prepare(
+          `SELECT generation, operator, reasoning, created_at as createdAt
+           FROM llm_reasoning WHERE run_id = ? ORDER BY id DESC LIMIT 30`,
+        )
+          .bind(id)
+          .all();
+
+        return json({ run, leaderboard, reasoning });
+      }
+
+      const genMatch = path.match(/^\/api\/runs\/([^/]+)\/gen$/);
+      if (genMatch && request.method === 'POST') {
+        const runId = genMatch[1]!;
+        const body = (await request.json()) as {
+          generation: number;
+          results: Array<{
+            genotypeId: string;
+            scalarFitness: number;
+            behaviorDescriptor?: number[];
+            raw?: Record<string, number>;
+            reasoning?: string;
+            genotype?: unknown;
+          }>;
+        };
+
+        const best = Math.max(...body.results.map((r) => r.scalarFitness), 0);
+        await env.DB.prepare(
+          `UPDATE runs SET generation = ?, best_fitness = MAX(COALESCE(best_fitness, 0), ?), status = 'running', updated_at = datetime('now') WHERE id = ?`,
+        )
+          .bind(body.generation, best, runId)
+          .run();
+
+        for (const r of body.results) {
+          if (r.genotype) {
+            const g = r.genotype as {
+              id: string;
+              encoding: string;
+              generation: number;
+              parentIds?: string[];
+              data: unknown;
+              metadata?: unknown;
+            };
+            await env.DB.prepare(
+              `INSERT OR REPLACE INTO genotypes (id, run_id, encoding, generation, parent_ids, data_json, metadata_json)
+               VALUES (?, ?, ?, ?, ?, ?, ?)`,
+            )
+              .bind(
+                g.id,
+                runId,
+                g.encoding,
+                g.generation,
+                JSON.stringify(g.parentIds ?? []),
+                JSON.stringify(g.data),
+                JSON.stringify(g.metadata ?? {}),
+              )
+              .run();
+          }
+
+          await env.DB.prepare(
+            `INSERT INTO fitness_results (run_id, genotype_id, generation, scalar_fitness, behavior_json, raw_json)
+             VALUES (?, ?, ?, ?, ?, ?)`,
+          )
+            .bind(
+              runId,
+              r.genotypeId,
+              body.generation,
+              r.scalarFitness,
+              JSON.stringify(r.behaviorDescriptor ?? null),
+              JSON.stringify(r.raw ?? null),
+            )
+            .run();
+
+          if (r.reasoning) {
+            await env.DB.prepare(
+              `INSERT INTO llm_reasoning (run_id, genotype_id, generation, operator, reasoning)
+               VALUES (?, ?, ?, 'mutation', ?)`,
+            )
+              .bind(runId, r.genotypeId, body.generation, r.reasoning)
+              .run();
+          }
+        }
+
+        const stub = env.RUNS.get(env.RUNS.idFromName(runId));
+        await stub.fetch('https://run/advance', {
+          method: 'POST',
+          body: JSON.stringify({ generation: body.generation, bestFitness: best }),
+        });
+
+        return json({ ok: true, bestFitness: best });
+      }
+
+      const replayMatch = path.match(/^\/api\/runs\/([^/]+)\/replay\/([^/]+)$/);
+      if (replayMatch && request.method === 'PUT') {
+        const [, runId, genotypeId] = replayMatch;
+        const key = `replays/${runId}/${genotypeId}.json`;
+        await env.REPLAYS.put(key, request.body!, {
+          httpMetadata: { contentType: 'application/json' },
+        });
+        await env.DB.prepare(
+          `UPDATE fitness_results SET replay_key = ? WHERE run_id = ? AND genotype_id = ?`,
+        )
+          .bind(key, runId, genotypeId)
+          .run();
+        return json({ key });
+      }
+
+      if (path === '/api/gallery' && request.method === 'GET') {
+        const { results } = await env.DB.prepare(
+          `SELECT id, run_id as runId, genotype_id as genotypeId, name, fitness, encoding, thumbnail_key as thumbnailKey, created_at as createdAt
+           FROM gallery ORDER BY created_at DESC LIMIT 100`,
+        ).all();
+        return json({ items: results });
+      }
+
+      if (path === '/api/gallery' && request.method === 'POST') {
+        const body = (await request.json()) as {
+          runId: string;
+          genotypeId: string;
+          name: string;
+          fitness: number;
+          encoding: string;
+        };
+        const id = crypto.randomUUID();
+        await env.DB.prepare(
+          `INSERT INTO gallery (id, run_id, genotype_id, name, fitness, encoding) VALUES (?, ?, ?, ?, ?, ?)`,
+        )
+          .bind(id, body.runId, body.genotypeId, body.name, body.fitness, body.encoding)
+          .run();
+        return json({ id }, 201);
+      }
+
+      return json({ error: 'not found' }, 404);
+    } catch (err) {
+      return json({ error: String(err) }, 500);
+    }
+  },
+};

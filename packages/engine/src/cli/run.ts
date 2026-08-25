@@ -1,0 +1,61 @@
+#!/usr/bin/env node
+import { runEvolution } from '../evolution/runner.js';
+
+function arg(name: string, fallback?: string): string | undefined {
+  const idx = process.argv.indexOf(`--${name}`);
+  if (idx >= 0) return process.argv[idx + 1];
+  return fallback;
+}
+
+async function main() {
+  const generations = Number(arg('generations', '8'));
+  const population = Number(arg('population', '12'));
+  const seed = Number(arg('seed', '42'));
+  const taskId = arg('task', 'walk')!;
+  const encoding = (arg('encoding', 'direct-graph') ?? 'direct-graph') as
+    | 'direct-graph'
+    | 'cppn';
+  const mutation = (arg('mutation', 'random') ?? 'random') as
+    | 'random'
+    | 'llm-guided'
+    | 'scheduled';
+  const algorithm = (arg('algorithm', 'generational') ?? 'generational') as
+    | 'generational'
+    | 'map-elites';
+
+  console.log(
+    `Running evolution: task=${taskId} encoding=${encoding} pop=${population} gens=${generations} seed=${seed} mutation=${mutation}`,
+  );
+
+  const result = await runEvolution({
+    taskId,
+    encoding,
+    populationSize: population,
+    generations,
+    seed,
+    mutation,
+    crossover: 'subtree',
+    selection: 'tournament',
+    algorithm,
+    concurrency: 2,
+    recordBestReplay: false,
+    onGeneration: ({ generation, best, population: pop }) => {
+      const mean =
+        pop.reduce((s, p) => s + p.fitness.scalarFitness, 0) / Math.max(1, pop.length);
+      console.log(
+        `gen ${generation.toString().padStart(3)}  best=${best.fitness.scalarFitness.toFixed(4)}  mean=${mean.toFixed(4)}  id=${best.genotype.id.slice(0, 8)}`,
+      );
+    },
+  });
+
+  console.log('---');
+  console.log(`runId=${result.runId}`);
+  console.log(`bestFitness=${result.best.fitness.scalarFitness.toFixed(4)}`);
+  console.log(`bestEncoding=${result.best.genotype.encoding}`);
+  console.log(`raw=${JSON.stringify(result.best.fitness.raw)}`);
+}
+
+main().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});

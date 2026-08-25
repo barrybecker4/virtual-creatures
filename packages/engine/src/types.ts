@@ -1,0 +1,190 @@
+/** Core strategy interfaces — everything variational is pluggable. */
+
+export type EncodingKind = 'direct-graph' | 'cppn';
+
+/** Format-agnostic genotype; concrete encodings live in `data`. */
+export interface Genotype {
+  id: string;
+  encoding: EncodingKind;
+  data: unknown;
+  parentIds: string[];
+  generation: number;
+  metadata?: Record<string, unknown>;
+}
+
+export interface NeuronSpec {
+  kind: 'oscillator' | 'sensor' | 'motor';
+  frequency?: number;
+  phase?: number;
+  amplitude?: number;
+  weight?: number;
+  sensorAxis?: 'x' | 'y' | 'z';
+}
+
+export interface BodyNode {
+  id: string;
+  shape: 'box' | 'capsule';
+  dimensions: [number, number, number];
+  joint: {
+    type: 'hinge' | 'universal' | 'fixed';
+    limits: [number, number];
+    axis: [number, number, number];
+  };
+  children: BodyEdge[];
+  neurons: NeuronSpec[];
+}
+
+export interface BodyEdge {
+  childNodeId: string;
+  transform: {
+    position: [number, number, number];
+    rotation: [number, number, number, number]; // quaternion xyzw
+  };
+  reflection?: boolean;
+  recursiveLimit?: number;
+}
+
+export interface DirectGraphData {
+  rootId: string;
+  nodes: Record<string, BodyNode>;
+}
+
+export interface CppnData {
+  /** NEAT-style CPPN genome: nodes + connections */
+  nodes: CppnNode[];
+  connections: CppnConnection[];
+  resolution: number;
+  outputs: ('material' | 'muscle_x' | 'muscle_y' | 'muscle_z')[];
+}
+
+export interface CppnNode {
+  id: number;
+  kind: 'input' | 'hidden' | 'output';
+  activation: 'identity' | 'sigmoid' | 'tanh' | 'sin' | 'gauss' | 'relu';
+  /** For outputs: which channel */
+  channel?: string;
+  /** For inputs: which coord (x,y,z,d,bias) */
+  inputName?: 'x' | 'y' | 'z' | 'd' | 'bias';
+}
+
+export interface CppnConnection {
+  from: number;
+  to: number;
+  weight: number;
+  enabled: boolean;
+  innovation: number;
+}
+
+export interface RigidPart {
+  id: string;
+  shape: 'box' | 'capsule';
+  dimensions: [number, number, number];
+  position: [number, number, number];
+  rotation: [number, number, number, number];
+  parentId?: string;
+  joint?: {
+    type: 'hinge' | 'universal' | 'fixed';
+    limits: [number, number];
+    axis: [number, number, number];
+    anchor: [number, number, number];
+  };
+  neurons: NeuronSpec[];
+}
+
+export interface RigidBodyGraph {
+  parts: RigidPart[];
+  rootId: string;
+}
+
+export interface NeuralController {
+  /** Per-joint motor commands derived from oscillators + sensors */
+  joints: Array<{
+    partId: string;
+    neurons: NeuronSpec[];
+  }>;
+}
+
+export interface Phenotype {
+  bodyPlan: RigidBodyGraph;
+  controller: NeuralController;
+}
+
+export interface SimulationFrame {
+  t: number;
+  parts: Array<{
+    id: string;
+    shape: 'box' | 'capsule';
+    /** Full extents [width, height, depth] — rectilinear prism or capsule bounding box */
+    dimensions: [number, number, number];
+    position: [number, number, number];
+    rotation: [number, number, number, number];
+  }>;
+}
+
+export interface FitnessResult {
+  genotypeId: string;
+  scalarFitness: number;
+  behaviorDescriptor?: number[];
+  raw?: Record<string, number>;
+  replay?: SimulationFrame[];
+}
+
+export interface EvolutionContext {
+  runId: string;
+  generation: number;
+  populationHistory: FitnessResult[][];
+  taskDescription: string;
+  rng: () => number;
+}
+
+export interface ScoredGenotype {
+  genotype: Genotype;
+  fitness: FitnessResult;
+}
+
+export interface MutationStrategy {
+  readonly name: string;
+  mutate(genotype: Genotype, ctx: EvolutionContext): Promise<Genotype>;
+}
+
+export interface CrossoverStrategy {
+  readonly name: string;
+  crossover(a: Genotype, b: Genotype, ctx: EvolutionContext): Promise<Genotype>;
+}
+
+export interface SelectionStrategy {
+  readonly name: string;
+  select(population: ScoredGenotype[], n: number, ctx: EvolutionContext): ScoredGenotype[];
+}
+
+export interface EvolutionAlgorithm {
+  runGeneration(
+    population: ScoredGenotype[],
+    ops: {
+      mutation: MutationStrategy;
+      crossover: CrossoverStrategy;
+      selection: SelectionStrategy;
+    },
+    ctx: EvolutionContext,
+  ): Promise<Genotype[]>;
+}
+
+export interface TaskDefinition {
+  id: string;
+  description: string;
+  setupWorld: (world: unknown) => void;
+  score: (state: SimulationState) => {
+    scalarFitness: number;
+    behaviorDescriptor?: number[];
+    raw?: Record<string, number>;
+  };
+}
+
+export interface SimulationState {
+  step: number;
+  rootPosition: [number, number, number];
+  rootVelocity: [number, number, number];
+  maxHeight: number;
+  pathLength: number;
+  initialRootPosition: [number, number, number];
+}

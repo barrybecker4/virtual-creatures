@@ -1,0 +1,10 @@
+# Environment
+.env
+.dev.vars
+
+# Logs
+*.log
+
+# Local wrangler
+.wrangler
+.dev.vars

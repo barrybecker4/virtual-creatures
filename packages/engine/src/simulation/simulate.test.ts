@@ -1,0 +1,34 @@
+import { describe, expect, it } from 'vitest';
+import { createSeedDirectGraph } from '../encodings/directGraph.js';
+import { evaluateGenotype, initRapier } from '../simulation/simulate.js';
+import { createRng } from '../util/rng.js';
+
+describe('rapier simulation', () => {
+  it('evaluates a seed creature with finite fitness', async () => {
+    await initRapier();
+    const g = createSeedDirectGraph(createRng(42));
+    const result = await evaluateGenotype(g, 'walk', { maxSteps: 120 });
+    expect(Number.isFinite(result.scalarFitness)).toBe(true);
+    expect(result.genotypeId).toBe(g.id);
+    expect(result.raw?.distance).toBeTypeOf('number');
+  }, 30_000);
+
+  it('records per-part shape and dimensions in replay frames', async () => {
+    await initRapier();
+    const g = createSeedDirectGraph(createRng(42));
+    const result = await evaluateGenotype(g, 'walk', { maxSteps: 30, recordReplay: true });
+    expect(result.replay?.length).toBeGreaterThan(0);
+    const parts = result.replay![0]!.parts;
+    expect(parts.length).toBeGreaterThan(1);
+    for (const p of parts) {
+      expect(p.shape === 'box' || p.shape === 'capsule').toBe(true);
+      expect(p.dimensions).toHaveLength(3);
+      expect(p.dimensions[0]).toBeGreaterThan(0);
+      expect(p.dimensions[1]).toBeGreaterThan(0);
+      expect(p.dimensions[2]).toBeGreaterThan(0);
+    }
+    // Seed biped should not be all identical cubes
+    const keys = new Set(parts.map((p) => p.dimensions.join('x')));
+    expect(keys.size).toBeGreaterThan(1);
+  }, 30_000);
+});

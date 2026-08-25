@@ -1,0 +1,81 @@
+/// <reference lib="webworker" />
+import {
+  runEvolution,
+  type RunConfig,
+  type ScoredGenotype,
+} from '@vc/engine';
+
+export type WorkerIn =
+  | { type: 'start'; config: Omit<RunConfig, 'onGeneration'> }
+  | { type: 'stop' };
+
+export type WorkerOut =
+  | {
+      type: 'generation';
+      generation: number;
+      bestFitness: number;
+      meanFitness: number;
+      population: ScoredGenotype[];
+      reasoning: Array<{ genotypeId: string; reasoning: string }>;
+    }
+  | { type: 'done'; best: ScoredGenotype; population: ScoredGenotype[] }
+  | { type: 'error'; message: string }
+  | { type: 'status'; message: string };
+
+let abort = false;
+
+self.onmessage = async (ev: MessageEvent<WorkerIn>) => {
+  const msg = ev.data;
+  if (msg.type === 'stop') {
+    abort = true;
+    return;
+  }
+  if (msg.type !== 'start') return;
+
+  abort = false;
+  const post = (data: WorkerOut) => self.postMessage(data);
+
+  try {
+    post({ type: 'status', message: 'Initializing physics…' });
+    const result = await runEvolution({
+      ...msg.config,
+      concurrency: 2,
+      recordBestReplay: true,
+      onGeneration: async ({ generation, population, best }) => {
+        if (abort) throw new Error('Aborted');
+        const mean =
+          population.reduce((s, p) => s + p.fitness.scalarFitness, 0) / population.length;
+        const reasoning = population
+          .map((p) => {
+            const r = p.genotype.metadata?.llmReasoning;
+            return typeof r === 'string'
+              ? { genotypeId: p.genotype.id, reasoning: r }
+              : null;
+          })
+          .filter(Boolean) as Array<{ genotypeId: string; reasoning: string }>;
+
+        // Strip heavy replays from non-best for message size
+        const slim = population.map((p) => ({
+          ...p,
+          fitness: {
+            ...p.fitness,
+            replay: p.genotype.id === best.genotype.id ? p.fitness.replay : undefined,
+          },
+        }));
+
+        post({
+          type: 'generation',
+          generation,
+          bestFitness: best.fitness.scalarFitness,
+          meanFitness: mean,
+          population: slim,
+          reasoning,
+        });
+      },
+    });
+
+    post({ type: 'done', best: result.best, population: result.finalPopulation });
+  } catch (err) {
+    post({ type: 'error', message: err instanceof Error ? err.message : String(err) });
+  }
+};

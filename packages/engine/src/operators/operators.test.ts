@@ -1,0 +1,148 @@
+import { describe, expect, it } from 'vitest';
+import { createSeedDirectGraph, asDirectGraph } from '../encodings/directGraph.js';
+import { createSeedCppn, evaluateCppn } from '../encodings/cppn.js';
+import { decode } from '../encodings/decode.js';
+import { RandomMutation } from '../operators/randomMutation.js';
+import { SubtreeCrossover } from '../operators/subtreeCrossover.js';
+import { TournamentSelection } from '../operators/selection.js';
+import { SimpleGenerationalGA } from '../evolution/algorithms.js';
+import { createRng } from '../util/rng.js';
+import type { EvolutionContext, FitnessResult, ScoredGenotype } from '../types.js';
+import { applyLLMEdit, plateauMacroProbability } from '../llm/llmGuided.js';
+
+function ctx(seed = 1, generation = 0): EvolutionContext {
+  return {
+    runId: 'test',
+    generation,
+    populationHistory: [],
+    taskDescription: 'walk',
+    rng: createRng(seed),
+  };
+}
+
+describe('direct-graph encoding', () => {
+  it('creates a connected seed genotype', () => {
+    const g = createSeedDirectGraph(createRng(7));
+    const data = asDirectGraph(g);
+    expect(data.nodes[data.rootId]).toBeTruthy();
+    expect(Object.keys(data.nodes).length).toBeGreaterThanOrEqual(3);
+  });
+
+  it('decodes into a phenotype with parts', () => {
+    const g = createSeedDirectGraph(createRng(3));
+    const ph = decode(g);
+    expect(ph.bodyPlan.parts.length).toBeGreaterThan(0);
+    expect(ph.controller.joints.length).toBe(ph.bodyPlan.parts.length);
+  });
+});
+
+describe('cppn encoding', () => {
+  it('evaluates material at origin', () => {
+    const g = createSeedCppn(createRng(11));
+    const data = g.data as import('../types.js').CppnData;
+    const out = evaluateCppn(data, { x: 0, y: 0, z: 0 });
+    expect(out.material).toBeTypeOf('number');
+  });
+
+  it('decodes to at least one part', () => {
+    const g = createSeedCppn(createRng(5));
+    const ph = decode(g);
+    expect(ph.bodyPlan.parts.length).toBeGreaterThan(0);
+  });
+});
+
+describe('operators', () => {
+  it('random mutation returns a new id', async () => {
+    const g = createSeedDirectGraph(createRng(2));
+    const mut = new RandomMutation();
+    const child = await mut.mutate(g, ctx(9));
+    expect(child.id).not.toBe(g.id);
+    expect(child.parentIds).toContain(g.id);
+  });
+
+  it('subtree crossover produces a child with two parents', async () => {
+    const rng = createRng(4);
+    const a = createSeedDirectGraph(rng);
+    const b = createSeedDirectGraph(rng);
+    const x = new SubtreeCrossover();
+    const child = await x.crossover(a, b, ctx(8));
+    expect(child.parentIds).toEqual([a.id, b.id]);
+  });
+
+  it('tournament selection prefers higher fitness', () => {
+    const mk = (fit: number): ScoredGenotype => ({
+      genotype: createSeedDirectGraph(createRng(fit + 1)),
+      fitness: { genotypeId: 'x', scalarFitness: fit },
+    });
+    const pop = [mk(0.1), mk(5), mk(0.2)];
+    const sel = new TournamentSelection(3);
+    const picks = sel.select(pop, 20, ctx(99));
+    const avg = picks.reduce((s, p) => s + p.fitness.scalarFitness, 0) / picks.length;
+    expect(avg).toBeGreaterThan(2);
+  });
+});
+
+describe('generational GA', () => {
+  it('emits a next generation of the same size', async () => {
+    const rng = createRng(42);
+    const pop: ScoredGenotype[] = Array.from({ length: 6 }, () => {
+      const g = createSeedDirectGraph(rng);
+      const fitness: FitnessResult = { genotypeId: g.id, scalarFitness: rng() };
+      return { genotype: g, fitness };
+    });
+    const ga = new SimpleGenerationalGA();
+    const next = await ga.runGeneration(
+      pop,
+      {
+        mutation: new RandomMutation(),
+        crossover: new SubtreeCrossover(),
+        selection: new TournamentSelection(2),
+      },
+      ctx(1, 0),
+    );
+    expect(next).toHaveLength(6);
+  });
+});
+
+describe('LLM edit application', () => {
+  it('applies a structured edit with reasoning metadata', () => {
+    const g = createSeedDirectGraph(createRng(1));
+    const data = asDirectGraph(g);
+    const nodes = Object.values(data.nodes).map((n) => ({
+      id: n.id,
+      shape: n.shape,
+      dimensions: n.dimensions,
+      joint: { type: n.joint.type, limits: n.joint.limits as [number, number] },
+      children: n.children.map((c) => c.childNodeId),
+    }));
+    // Resize root
+    const root = nodes.find((n) => n.id === data.rootId)!;
+    root.dimensions = [0.5, 0.7, 0.4];
+    const child = applyLLMEdit(
+      g,
+      { nodes, rootId: data.rootId, reasoning: 'enlarge torso for stability' },
+      ctx(3),
+    );
+    expect(child.metadata?.llmReasoning).toBe('enlarge torso for stability');
+    const cd = asDirectGraph(child);
+    expect(cd.nodes[cd.rootId]!.dimensions[0]).toBe(0.5);
+  });
+});
+
+describe('plateauMacroProbability', () => {
+  it('rises when fitness flattens', () => {
+    const flat: EvolutionContext = {
+      ...ctx(),
+      populationHistory: Array.from({ length: 6 }, () => [
+        { genotypeId: 'a', scalarFitness: 1.0 },
+      ]),
+    };
+    const rising: EvolutionContext = {
+      ...ctx(),
+      populationHistory: Array.from({ length: 6 }, (_, i) => [
+        { genotypeId: 'a', scalarFitness: i * 0.5 },
+      ]),
+    };
+    expect(plateauMacroProbability(flat)).toBeGreaterThan(plateauMacroProbability(rising));
+  });
+});

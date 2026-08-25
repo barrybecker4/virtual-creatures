@@ -1,0 +1,20 @@
+{
+  "name": "virtual-creatures",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Evolving Virtual Creatures — Sims-inspired evolution with pluggable LLM-guided operators",
+  "scripts": {
+    "build": "pnpm -r run build",
+    "dev": "pnpm --filter @vc/web dev",
+    "dev:worker": "pnpm --filter @vc/worker dev",
+    "test": "pnpm --filter @vc/engine test",
+    "engine:run": "pnpm --filter @vc/engine run:cli",
+    "typecheck": "pnpm -r run typecheck",
+    "eval": "pnpm --filter @vc/engine eval"
+  },
+  "engines": {
+    "node": ">=20",
+    "pnpm": ">=9"
+  },
+  "packageManager": "pnpm@9.15.9"
+}

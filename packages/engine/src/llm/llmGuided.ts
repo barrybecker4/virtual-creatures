@@ -1,0 +1,242 @@
+import { LLMGenotypeSchema, type LLMGenotypeEdit } from '@vc/shared';
+import {
+  asDirectGraph,
+  cloneDirectGraphData,
+} from '../encodings/directGraph.js';
+import type {
+  BodyNode,
+  CrossoverStrategy,
+  EvolutionContext,
+  Genotype,
+  MutationStrategy,
+} from '../types.js';
+import { uuid } from '../util/rng.js';
+
+export interface EvolutionLLMClient {
+  requestGenotypeEdit(prompt: string, schema: typeof LLMGenotypeSchema): Promise<LLMGenotypeEdit>;
+}
+
+export function serializeGenotypeForLLM(genotype: Genotype): object {
+  if (genotype.encoding !== 'direct-graph') {
+    return { encoding: genotype.encoding, note: 'CPPN — prefer random micro-mutation', data: genotype.data };
+  }
+  const data = asDirectGraph(genotype);
+  return {
+    rootId: data.rootId,
+    nodes: Object.values(data.nodes).map((n) => ({
+      id: n.id,
+      shape: n.shape,
+      dimensions: n.dimensions,
+      joint: {
+        type: n.joint.type,
+        limits: n.joint.limits,
+        axis: n.joint.axis,
+      },
+      children: n.children.map((c) => c.childNodeId),
+      neurons: n.neurons,
+    })),
+  };
+}
+
+export function buildMutationPrompt(genotype: Genotype, ctx: EvolutionContext): string {
+  const history = ctx.populationHistory;
+  const ownTrail: number[] = [];
+  for (const gen of history) {
+    const hit = gen.find((f) => f.genotypeId === genotype.id);
+    if (hit) ownTrail.push(hit.scalarFitness);
+  }
+  const latest = history[history.length - 1] ?? [];
+  const peers = [...latest].sort((a, b) => b.scalarFitness - a.scalarFitness).slice(0, 3);
+
+  return [
+    `Task: ${ctx.taskDescription}`,
+    `Generation: ${ctx.generation}`,
+    `You are proposing ONE structural genotype edit (at most 2 body nodes added/removed/resized).`,
+    `Creature fitness trajectory: ${ownTrail.length ? ownTrail.join(' → ') : 'new individual'}`,
+    `High-fitness peers (ids + fitness): ${peers.map((p) => `${p.genotypeId.slice(0, 8)}=${p.scalarFitness.toFixed(3)}`).join(', ') || 'n/a'}`,
+    `Current genotype JSON:`,
+    JSON.stringify(serializeGenotypeForLLM(genotype), null, 2),
+    `Respond with structured JSON matching the schema: nodes[], rootId, reasoning.`,
+  ].join('\n\n');
+}
+
+export function buildCrossoverPrompt(a: Genotype, b: Genotype, ctx: EvolutionContext): string {
+  return [
+    `Task: ${ctx.taskDescription}`,
+    `Generation: ${ctx.generation}`,
+    `Combine parents into one sensible body plan (semantic crossover).`,
+    `Parent A:`,
+    JSON.stringify(serializeGenotypeForLLM(a), null, 2),
+    `Parent B:`,
+    JSON.stringify(serializeGenotypeForLLM(b), null, 2),
+    `Respond with structured JSON: nodes[], rootId, reasoning.`,
+  ].join('\n\n');
+}
+
+export function applyLLMEdit(
+  parent: Genotype,
+  edit: LLMGenotypeEdit,
+  ctx: EvolutionContext,
+): Genotype {
+  if (parent.encoding !== 'direct-graph') {
+    throw new Error('LLM edits currently support direct-graph only');
+  }
+
+  const parsed = LLMGenotypeSchema.parse(edit);
+  const base = cloneDirectGraphData(asDirectGraph(parent));
+  const nodes: Record<string, BodyNode> = {};
+
+  for (const n of parsed.nodes) {
+    const existing = base.nodes[n.id];
+    nodes[n.id] = {
+      id: n.id,
+      shape: n.shape,
+      dimensions: n.dimensions,
+      joint: {
+        type: n.joint.type,
+        limits: n.joint.limits,
+        axis: n.joint.axis ?? existing?.joint.axis ?? [0, 0, 1],
+      },
+      children: [],
+      neurons:
+        n.neurons?.map((x) => ({
+          kind: x.kind,
+          frequency: x.frequency,
+          phase: x.phase,
+          amplitude: x.amplitude,
+          weight: x.weight,
+        })) ??
+        existing?.neurons ?? [
+          { kind: 'oscillator', frequency: 1, phase: 0, amplitude: 0.5 },
+          { kind: 'motor', weight: 0.7 },
+        ],
+    };
+  }
+
+  // Rebuild edges from children id lists; preserve transforms when possible
+  for (const n of parsed.nodes) {
+    const node = nodes[n.id]!;
+    const existing = base.nodes[n.id];
+    for (const childId of n.children) {
+      if (!nodes[childId]) continue;
+      const prev = existing?.children.find((c) => c.childNodeId === childId);
+      node.children.push(
+        prev ?? {
+          childNodeId: childId,
+          transform: { position: [0, -0.25, 0], rotation: [0, 0, 0, 1] },
+        },
+      );
+    }
+  }
+
+  if (!nodes[parsed.rootId]) {
+    throw new Error('LLM edit rootId missing from nodes');
+  }
+
+  return {
+    id: uuid(ctx.rng),
+    encoding: 'direct-graph',
+    data: { rootId: parsed.rootId, nodes },
+    parentIds: [parent.id],
+    generation: ctx.generation + 1,
+    metadata: {
+      ...parent.metadata,
+      llmReasoning: parsed.reasoning,
+      mutationOp: 'llm-guided',
+    },
+  };
+}
+
+export class LLMGuidedMutation implements MutationStrategy {
+  readonly name = 'llm-guided';
+
+  constructor(
+    private client: EvolutionLLMClient,
+    private fallback: MutationStrategy,
+  ) {}
+
+  async mutate(genotype: Genotype, ctx: EvolutionContext): Promise<Genotype> {
+    if (genotype.encoding !== 'direct-graph') {
+      return this.fallback.mutate(genotype, ctx);
+    }
+    const prompt = buildMutationPrompt(genotype, ctx);
+    try {
+      const edit = await this.client.requestGenotypeEdit(prompt, LLMGenotypeSchema);
+      return applyLLMEdit(genotype, edit, ctx);
+    } catch (err) {
+      console.warn('LLM mutation failed, falling back to random mutation', err);
+      return this.fallback.mutate(genotype, ctx);
+    }
+  }
+}
+
+export class LLMGuidedCrossover implements CrossoverStrategy {
+  readonly name = 'llm-guided';
+
+  constructor(
+    private client: EvolutionLLMClient,
+    private fallback: CrossoverStrategy,
+  ) {}
+
+  async crossover(a: Genotype, b: Genotype, ctx: EvolutionContext): Promise<Genotype> {
+    if (a.encoding !== 'direct-graph' || b.encoding !== 'direct-graph') {
+      return this.fallback.crossover(a, b, ctx);
+    }
+    const prompt = buildCrossoverPrompt(a, b, ctx);
+    try {
+      const edit = await this.client.requestGenotypeEdit(prompt, LLMGenotypeSchema);
+      const child = applyLLMEdit(a, edit, ctx);
+      return { ...child, parentIds: [a.id, b.id] };
+    } catch (err) {
+      console.warn('LLM crossover failed, falling back', err);
+      return this.fallback.crossover(a, b, ctx);
+    }
+  }
+}
+
+/** Higher macro probability when best-fitness slope flattens (plateau). */
+export function plateauMacroProbability(ctx: EvolutionContext, window = 5): number {
+  const hist = ctx.populationHistory;
+  if (hist.length < window) return 0.15;
+  const bests = hist.slice(-window).map((gen) => Math.max(...gen.map((g) => g.scalarFitness), 0));
+  const slope = (bests[bests.length - 1]! - bests[0]!) / window;
+  if (slope < 0.02) return 0.55;
+  if (slope < 0.08) return 0.3;
+  return 0.1;
+}
+
+export class ScheduledMutation implements MutationStrategy {
+  readonly name = 'scheduled';
+
+  constructor(
+    private macro: MutationStrategy,
+    private micro: MutationStrategy,
+    private macroProbability: (ctx: EvolutionContext) => number = plateauMacroProbability,
+  ) {}
+
+  async mutate(genotype: Genotype, ctx: EvolutionContext): Promise<Genotype> {
+    const useMacro = ctx.rng() < this.macroProbability(ctx);
+    return useMacro ? this.macro.mutate(genotype, ctx) : this.micro.mutate(genotype, ctx);
+  }
+}
+
+/** HTTP client talking to the Cloudflare Worker LLM proxy. */
+export class HttpEvolutionLLMClient implements EvolutionLLMClient {
+  constructor(private readonly baseUrl: string) {}
+
+  async requestGenotypeEdit(
+    prompt: string,
+    _schema: typeof LLMGenotypeSchema,
+  ): Promise<LLMGenotypeEdit> {
+    const res = await fetch(`${this.baseUrl}/api/llm/mutate`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ prompt }),
+    });
+    if (!res.ok) {
+      throw new Error(`LLM proxy error ${res.status}: ${await res.text()}`);
+    }
+    const json = (await res.json()) as { edit: LLMGenotypeEdit };
+    return LLMGenotypeSchema.parse(json.edit);
+  }
+}

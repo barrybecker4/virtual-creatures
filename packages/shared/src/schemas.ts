@@ -1,0 +1,91 @@
+import { z } from 'zod';
+
+/** Compact LLM-editable body node (structured output). */
+export const LLMBodyNodeSchema = z.object({
+  id: z.string(),
+  shape: z.enum(['box', 'capsule']),
+  dimensions: z.tuple([z.number(), z.number(), z.number()]),
+  joint: z.object({
+    type: z.enum(['hinge', 'universal', 'fixed']),
+    limits: z.tuple([z.number(), z.number()]),
+    axis: z.tuple([z.number(), z.number(), z.number()]).optional(),
+  }),
+  children: z.array(z.string()),
+  neurons: z
+    .array(
+      z.object({
+        kind: z.enum(['oscillator', 'sensor', 'motor']),
+        frequency: z.number().optional(),
+        phase: z.number().optional(),
+        amplitude: z.number().optional(),
+        weight: z.number().optional(),
+      }),
+    )
+    .optional(),
+});
+
+export const LLMGenotypeSchema = z.object({
+  nodes: z.array(LLMBodyNodeSchema).min(1).max(24),
+  rootId: z.string(),
+  reasoning: z.string(),
+});
+
+export type LLMBodyNode = z.infer<typeof LLMBodyNodeSchema>;
+export type LLMGenotypeEdit = z.infer<typeof LLMGenotypeSchema>;
+
+export const CreateRunSchema = z.object({
+  name: z.string().min(1).max(128),
+  taskId: z.enum(['walk', 'jump', 'reach']),
+  encoding: z.enum(['direct-graph', 'cppn']),
+  mutation: z.enum(['random', 'llm-guided', 'scheduled']),
+  crossover: z.enum(['subtree', 'llm-guided']),
+  selection: z.enum(['tournament', 'novelty']),
+  algorithm: z.enum(['generational', 'map-elites']),
+  populationSize: z.number().int().min(4).max(256).default(32),
+  seed: z.number().int().optional(),
+});
+
+export type CreateRunRequest = z.infer<typeof CreateRunSchema>;
+
+export const GenerationResultSchema = z.object({
+  generation: z.number().int().nonnegative(),
+  results: z.array(
+    z.object({
+      genotypeId: z.string(),
+      scalarFitness: z.number(),
+      behaviorDescriptor: z.array(z.number()).optional(),
+      raw: z.record(z.number()).optional(),
+      reasoning: z.string().optional(),
+      genotype: z.unknown(),
+    }),
+  ),
+});
+
+export type GenerationResultPayload = z.infer<typeof GenerationResultSchema>;
+
+export interface RunSummary {
+  id: string;
+  name: string;
+  taskId: string;
+  encoding: string;
+  mutation: string;
+  crossover: string;
+  selection: string;
+  algorithm: string;
+  populationSize: number;
+  generation: number;
+  status: 'created' | 'running' | 'paused' | 'completed';
+  createdAt: string;
+  bestFitness?: number;
+}
+
+export interface GalleryItem {
+  id: string;
+  runId: string;
+  genotypeId: string;
+  name: string;
+  fitness: number;
+  encoding: string;
+  thumbnailKey?: string;
+  createdAt: string;
+}

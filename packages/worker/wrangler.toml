@@ -1,0 +1,32 @@
+name = "vc-worker"
+main = "src/index.ts"
+compatibility_date = "2024-12-01"
+compatibility_flags = ["nodejs_compat"]
+
+[[d1_databases]]
+binding = "DB"
+database_name = "vc-creatures"
+database_id = "00000000-0000-0000-0000-000000000001"
+migrations_dir = "migrations"
+
+[[r2_buckets]]
+binding = "REPLAYS"
+bucket_name = "vc-replays"
+
+[[kv_namespaces]]
+binding = "CACHE"
+id = "00000000-0000-0000-0000-000000000002"
+
+[durable_objects]
+bindings = [
+  { name = "RUNS", class_name = "EvolutionRun" }
+]
+
+[[migrations]]
+tag = "v1"
+new_classes = ["EvolutionRun"]
+
+[vars]
+ANTHROPIC_MODEL = "claude-haiku-4-5-20251001"
+
+# Set secret with: wrangler secret put ANTHROPIC_API_KEY
