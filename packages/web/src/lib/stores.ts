@@ -2,7 +2,7 @@ import { writable } from 'svelte/store';
 import type { FitnessResult, Genotype, ScoredGenotype, SimulationFrame } from '@vc/engine';
 
 export interface RunSetup {
-  taskId: 'walk' | 'jump' | 'reach';
+  taskId: 'walk' | 'jump' | 'reach' | 'swim';
   encoding: 'direct-graph' | 'cppn';
   mutation: 'random' | 'llm-guided' | 'scheduled';
   crossover: 'subtree' | 'llm-guided';

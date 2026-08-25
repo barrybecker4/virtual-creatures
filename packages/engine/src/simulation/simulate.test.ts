@@ -31,4 +31,12 @@ describe('rapier simulation', () => {
     const keys = new Set(parts.map((p) => p.dimensions.join('x')));
     expect(keys.size).toBeGreaterThan(1);
   }, 30_000);
+
+  it('evaluates the swim task without exploding', async () => {
+    await initRapier();
+    const g = createSeedDirectGraph(createRng(9));
+    const result = await evaluateGenotype(g, 'swim', { maxSteps: 90 });
+    expect(Number.isFinite(result.scalarFitness)).toBe(true);
+    expect(result.raw?.distance).toBeTypeOf('number');
+  }, 30_000);
 });

@@ -35,7 +35,7 @@ export type LLMGenotypeEdit = z.infer<typeof LLMGenotypeSchema>;
 
 export const CreateRunSchema = z.object({
   name: z.string().min(1).max(128),
-  taskId: z.enum(['walk', 'jump', 'reach']),
+  taskId: z.enum(['walk', 'jump', 'reach', 'swim']),
   encoding: z.enum(['direct-graph', 'cppn']),
   mutation: z.enum(['random', 'llm-guided', 'scheduled']),
   crossover: z.enum(['subtree', 'llm-guided']),

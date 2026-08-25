@@ -34,6 +34,20 @@ describe('direct-graph encoding', () => {
     expect(ph.bodyPlan.parts.length).toBeGreaterThan(0);
     expect(ph.controller.joints.length).toBe(ph.bodyPlan.parts.length);
   });
+
+  it('places hinges at limb attachments, not part centers', () => {
+    const ph = decode(createSeedDirectGraph(createRng(3)));
+    const children = ph.bodyPlan.parts.filter((p) => p.joint);
+    expect(children.length).toBeGreaterThan(0);
+    for (const p of children) {
+      const d = Math.hypot(
+        p.position[0] - p.joint!.anchor[0],
+        p.position[1] - p.joint!.anchor[1],
+        p.position[2] - p.joint!.anchor[2],
+      );
+      expect(d).toBeGreaterThan(0.04);
+    }
+  });
 });
 
 describe('cppn encoding', () => {

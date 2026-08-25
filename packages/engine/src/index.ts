@@ -4,7 +4,7 @@ export { createSeedDirectGraph, asDirectGraph } from './encodings/directGraph.js
 export { createSeedCppn, asCppn, evaluateCppn } from './encodings/cppn.js';
 export { decode, decodeDirectGraph, decodeCppn } from './encodings/decode.js';
 export { simulate, evaluateGenotype, initRapier } from './simulation/simulate.js';
-export { walkTask, jumpTask, reachTask, getTask, TASKS } from './simulation/tasks.js';
+export { walkTask, jumpTask, reachTask, swimTask, getTask, TASKS } from './simulation/tasks.js';
 export { RandomMutation } from './operators/randomMutation.js';
 export { SubtreeCrossover } from './operators/subtreeCrossover.js';
 export { TournamentSelection, NoveltySearchSelection } from './operators/selection.js';

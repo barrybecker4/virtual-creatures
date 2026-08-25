@@ -156,6 +156,7 @@
         <option value="walk">Walk (distance)</option>
         <option value="jump">Jump (height)</option>
         <option value="reach">Reach target</option>
+        <option value="swim">Swim (distance)</option>
       </select>
     </label>
     <label>

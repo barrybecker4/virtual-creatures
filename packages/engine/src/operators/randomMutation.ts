@@ -47,7 +47,7 @@ function mutateDirectGraph(genotype: Genotype, ctx: EvolutionContext): Genotype 
     const id = pick(ids, ctx.rng);
     const node = data.nodes[id]!;
     for (const n of node.neurons) {
-      if (n.frequency !== undefined) n.frequency = clamp(perturb(n.frequency, 0.3, ctx.rng), 0.1, 4);
+      if (n.frequency !== undefined) n.frequency = clamp(perturb(n.frequency, 0.15, ctx.rng), 0.2, 1.6);
       if (n.phase !== undefined) n.phase = (n.phase + (ctx.rng() * 2 - 1) * 0.4) % (Math.PI * 2);
       if (n.amplitude !== undefined)
         n.amplitude = clamp(perturb(n.amplitude, 0.15, ctx.rng), 0.05, 1.5);
@@ -78,9 +78,9 @@ function mutateDirectGraph(genotype: Genotype, ctx: EvolutionContext): Genotype 
       neurons: [
         {
           kind: 'oscillator',
-          frequency: 0.5 + ctx.rng() * 2,
+          frequency: 0.4 + ctx.rng() * 0.8,
           phase: ctx.rng() * Math.PI * 2,
-          amplitude: 0.3 + ctx.rng() * 0.5,
+          amplitude: 0.4 + ctx.rng() * 0.4,
         },
         { kind: 'motor', weight: 0.5 + ctx.rng() * 0.5 },
       ],

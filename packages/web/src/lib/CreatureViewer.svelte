@@ -2,6 +2,7 @@
   import { onDestroy, onMount } from 'svelte';
   import type { SimulationFrame } from '@vc/engine';
   import * as THREE from 'three';
+  import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 
   export let frames: SimulationFrame[] | null = null;
   export let playing = true;
@@ -10,10 +11,24 @@
   let renderer: THREE.WebGLRenderer;
   let scene: THREE.Scene;
   let camera: THREE.PerspectiveCamera;
+  let controls: OrbitControls;
+  let ground: THREE.Mesh;
+  let grid: THREE.GridHelper;
   let partMeshes = new Map<string, THREE.Mesh>();
   let frameIndex = 0;
+  let playbackTime = 0;
+  let lastTick = 0;
   let raf = 0;
   let disposed = false;
+
+  /** Keep the camera target on the creature as it moves. */
+  let follow = true;
+  let userOrbiting = false;
+  let orbitResumeTimer: ReturnType<typeof setTimeout> | null = null;
+
+  const followTarget = new THREE.Vector3(0, 0.8, 0);
+  const camOffset = new THREE.Vector3(3.2, 2.2, 4.5);
+  const _centroid = new THREE.Vector3();
 
   function geometryForPart(
     shape: 'box' | 'capsule',
@@ -25,7 +40,6 @@
       const cylLen = Math.max(0.02, h - 2 * radius);
       return new THREE.CapsuleGeometry(radius, cylLen, 6, 12);
     }
-    // Rectilinear prism — full width/height/depth (Sims-style blocks)
     return new THREE.BoxGeometry(Math.max(0.02, w), Math.max(0.02, h), Math.max(0.02, d));
   }
 
@@ -50,6 +64,18 @@
     return m;
   }
 
+  function centroidOf(frame: SimulationFrame): THREE.Vector3 {
+    _centroid.set(0, 0, 0);
+    if (frame.parts.length === 0) return _centroid;
+    for (const p of frame.parts) {
+      _centroid.x += p.position[0];
+      _centroid.y += p.position[1];
+      _centroid.z += p.position[2];
+    }
+    _centroid.multiplyScalar(1 / frame.parts.length);
+    return _centroid;
+  }
+
   function applyFrame(frame: SimulationFrame) {
     for (const p of frame.parts) {
       const dims = p.dimensions ?? ([0.2, 0.2, 0.2] as [number, number, number]);
@@ -57,6 +83,27 @@
       const mesh = ensureMesh(p.id, shape, dims);
       mesh.position.set(...p.position);
       mesh.quaternion.set(p.rotation[0], p.rotation[1], p.rotation[2], p.rotation[3]);
+    }
+
+    const c = centroidOf(frame);
+    followTarget.copy(c);
+
+    // Slide ground/grid under the creature so it doesn't run off the world visual
+    if (ground) {
+      ground.position.x = c.x;
+      ground.position.z = c.z;
+    }
+    if (grid) {
+      grid.position.x = c.x;
+      grid.position.z = c.z;
+    }
+
+    if (follow && controls && !userOrbiting) {
+      const prev = controls.target.clone();
+      controls.target.lerp(c, 0.18);
+      const delta = controls.target.clone().sub(prev);
+      camera.position.add(delta);
+      controls.update();
     }
   }
 
@@ -70,11 +117,35 @@
     partMeshes.clear();
   }
 
-  function tick() {
+  function resetView() {
+    if (!controls || !camera) return;
+    camera.position.copy(followTarget).add(camOffset);
+    controls.target.copy(followTarget);
+    controls.update();
+  }
+
+  function tick(now: number) {
     if (disposed) return;
+    const dt = lastTick ? Math.min(0.05, (now - lastTick) / 1000) : 0;
+    lastTick = now;
+
     if (playing && frames && frames.length > 0) {
-      applyFrame(frames[frameIndex]!);
-      frameIndex = (frameIndex + 1) % frames.length;
+      const duration = frames[frames.length - 1]!.t;
+      playbackTime += dt;
+      const loopPad = 0.35;
+      const cycle = duration + loopPad;
+      const t = cycle > 0 ? playbackTime % cycle : 0;
+      if (t <= duration) {
+        while (frameIndex < frames.length - 1 && frames[frameIndex + 1]!.t <= t) {
+          frameIndex += 1;
+        }
+        while (frameIndex > 0 && frames[frameIndex]!.t > t) {
+          frameIndex -= 1;
+        }
+        applyFrame(frames[frameIndex]!);
+      }
+    } else if (controls) {
+      controls.update();
     }
     renderer.render(scene, camera);
     raf = requestAnimationFrame(tick);
@@ -82,31 +153,55 @@
 
   onMount(() => {
     scene = new THREE.Scene();
-    scene.fog = new THREE.Fog(0x0c1210, 8, 28);
-    camera = new THREE.PerspectiveCamera(45, 1, 0.1, 100);
-    camera.position.set(3.2, 2.4, 4.5);
-    camera.lookAt(0, 0.8, 0);
+    scene.fog = new THREE.Fog(0x0c1210, 18, 55);
+    camera = new THREE.PerspectiveCamera(45, 1, 0.1, 200);
+    camera.position.copy(camOffset);
 
     renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
     renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
     renderer.shadowMap.enabled = true;
 
+    controls = new OrbitControls(camera, canvas);
+    controls.enableDamping = true;
+    controls.dampingFactor = 0.08;
+    controls.enablePan = true;
+    controls.enableZoom = true;
+    controls.enableRotate = true;
+    controls.screenSpacePanning = true;
+    controls.minDistance = 1.2;
+    controls.maxDistance = 40;
+    controls.maxPolarAngle = Math.PI * 0.49;
+    controls.target.set(0, 0.8, 0);
+    controls.update();
+
+    // While the user is dragging, pause auto-follow so orbit/pan feel natural
+    controls.addEventListener('start', () => {
+      userOrbiting = true;
+      if (orbitResumeTimer) clearTimeout(orbitResumeTimer);
+    });
+    controls.addEventListener('end', () => {
+      if (orbitResumeTimer) clearTimeout(orbitResumeTimer);
+      orbitResumeTimer = setTimeout(() => {
+        userOrbiting = false;
+      }, 400);
+    });
+
     const hemi = new THREE.HemisphereLight(0xb8ffe0, 0x1a2a20, 0.85);
     scene.add(hemi);
     const dir = new THREE.DirectionalLight(0xfff2d6, 0.9);
-    dir.position.set(4, 8, 2);
+    dir.position.set(6, 12, 4);
     dir.castShadow = true;
     scene.add(dir);
 
-    const ground = new THREE.Mesh(
-      new THREE.CircleGeometry(12, 48),
+    ground = new THREE.Mesh(
+      new THREE.CircleGeometry(24, 64),
       new THREE.MeshStandardMaterial({ color: 0x1a2a22, roughness: 0.95 }),
     );
     ground.rotation.x = -Math.PI / 2;
     ground.receiveShadow = true;
     scene.add(ground);
 
-    const grid = new THREE.GridHelper(16, 32, 0x2f4a3a, 0x1e3328);
+    grid = new THREE.GridHelper(32, 48, 0x2f4a3a, 0x1e3328);
     grid.position.y = 0.01;
     scene.add(grid);
 
@@ -117,14 +212,16 @@
       camera.aspect = w / Math.max(1, h);
       camera.updateProjectionMatrix();
     });
-    ro.observe(canvas);
+    ro.observe(canvas.parentElement ?? canvas);
 
-    tick();
+    tick(performance.now());
 
     return () => {
       disposed = true;
       cancelAnimationFrame(raf);
+      if (orbitResumeTimer) clearTimeout(orbitResumeTimer);
       ro.disconnect();
+      controls.dispose();
       clearMeshes();
       renderer.dispose();
     };
@@ -132,6 +229,8 @@
 
   $: if (frames) {
     frameIndex = 0;
+    playbackTime = 0;
+    lastTick = 0;
     clearMeshes();
   }
 
@@ -141,14 +240,69 @@
   });
 </script>
 
-<canvas bind:this={canvas} class="viewport"></canvas>
+<div class="viewer">
+  <canvas bind:this={canvas} class="viewport"></canvas>
+  <div class="hud">
+    <p class="hint">Drag rotate · Right-drag pan · Scroll zoom · Playback is real-time</p>
+    <div class="btns">
+      <button
+        type="button"
+        class:on={follow}
+        onclick={() => (follow = !follow)}
+        title="Keep camera centered on the creature"
+      >
+        {follow ? 'Following' : 'Follow off'}
+      </button>
+      <button type="button" onclick={resetView}>Reset view</button>
+    </div>
+  </div>
+</div>
 
 <style>
+  .viewer {
+    position: relative;
+    width: 100%;
+    height: 100%;
+    border-radius: 12px;
+    overflow: hidden;
+  }
   .viewport {
     width: 100%;
     height: 100%;
     display: block;
-    border-radius: 12px;
+    touch-action: none;
     background: radial-gradient(ellipse at 50% 20%, #1a2e24, #0a100e);
+  }
+  .hud {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    padding: 0.45rem 0.65rem;
+    background: linear-gradient(transparent, rgba(8, 14, 11, 0.75));
+    pointer-events: none;
+  }
+  .hint {
+    margin: 0;
+    font-size: 0.72rem;
+    color: var(--muted);
+  }
+  .btns {
+    display: flex;
+    gap: 0.35rem;
+    pointer-events: auto;
+  }
+  .btns button {
+    font-size: 0.72rem;
+    padding: 0.3rem 0.55rem;
+  }
+  .btns button.on {
+    border-color: var(--accent);
+    color: var(--accent);
   }
 </style>

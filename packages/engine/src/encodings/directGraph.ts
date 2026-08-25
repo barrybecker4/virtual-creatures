@@ -11,9 +11,9 @@ function defaultNeurons(rng: () => number): NeuronSpec[] {
   return [
     {
       kind: 'oscillator',
-      frequency: 0.5 + rng() * 2,
+      frequency: 0.45 + rng() * 0.7,
       phase: rng() * Math.PI * 2,
-      amplitude: 0.3 + rng() * 0.7,
+      amplitude: 0.45 + rng() * 0.4,
     },
     { kind: 'motor', weight: 0.5 + rng() * 0.5 },
   ];

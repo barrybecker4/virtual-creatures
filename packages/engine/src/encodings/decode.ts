@@ -49,6 +49,8 @@ export function decodeDirectGraph(genotype: Genotype): Phenotype {
     nodeId: string;
     parentPartId?: string;
     position: [number, number, number];
+    /** World-space hinge location (parent/child interface), if attached */
+    attach?: [number, number, number];
     rotation: [number, number, number, number];
     depth: number;
     recursiveBudget: number;
@@ -57,7 +59,7 @@ export function decodeDirectGraph(genotype: Genotype): Phenotype {
   const queue: Frame[] = [
     {
       nodeId: data.rootId,
-      position: [0, 1.2, 0],
+      position: [0, 1.15, 0],
       rotation: [0, 0, 0, 1],
       depth: 0,
       recursiveBudget: 3,
@@ -92,7 +94,8 @@ export function decodeDirectGraph(genotype: Genotype): Phenotype {
         type: node.joint.type,
         limits: [...node.joint.limits] as [number, number],
         axis: [...node.joint.axis] as [number, number, number],
-        anchor: frame.position,
+        // Hinge at the limb attachment, not the child's center of mass
+        anchor: frame.attach ?? frame.position,
       };
     }
 
@@ -110,10 +113,22 @@ export function decodeDirectGraph(genotype: Genotype): Phenotype {
       if (edge.reflection) localPos = [-localPos[0], localPos[1], localPos[2]];
 
       const worldOffset = rotateVec(frame.rotation, localPos);
-      const childPos: [number, number, number] = [
+      const attach: [number, number, number] = [
         frame.position[0] + worldOffset[0],
         frame.position[1] + worldOffset[1],
         frame.position[2] + worldOffset[2],
+      ];
+      const len = Math.hypot(worldOffset[0], worldOffset[1], worldOffset[2]);
+      const dir: [number, number, number] =
+        len > 1e-5
+          ? [worldOffset[0] / len, worldOffset[1] / len, worldOffset[2] / len]
+          : [0, -1, 0];
+      // Place the child's COM past the hinge so the limb articulates at the joint
+      const along = childNode.dimensions[1] * 0.5 + 0.02;
+      const childPos: [number, number, number] = [
+        attach[0] + dir[0] * along,
+        attach[1] + dir[1] * along,
+        attach[2] + dir[2] * along,
       ];
       const childRot = mulQuat(frame.rotation, edge.transform.rotation);
 
@@ -121,6 +136,7 @@ export function decodeDirectGraph(genotype: Genotype): Phenotype {
         nodeId: edge.childNodeId,
         parentPartId: partId,
         position: childPos,
+        attach,
         rotation: childRot,
         depth: frame.depth + 1,
         recursiveBudget: isRecursive
@@ -216,9 +232,9 @@ export function decodeCppn(genotype: Genotype): Phenotype {
       neurons: [
         {
           kind: 'oscillator',
-          frequency: 0.8 + amp,
+          frequency: 0.45 + Math.min(0.6, amp * 0.35),
           phase: c.muscle[0]! * Math.PI,
-          amplitude: 0.2 + Math.min(1, amp) * 0.6,
+          amplitude: 0.35 + Math.min(1, amp) * 0.45,
         },
         { kind: 'motor', weight: 0.6 },
       ],
@@ -244,6 +260,16 @@ export function decodeCppn(genotype: Genotype): Phenotype {
       }
     }
     parts[i]!.parentId = parts[parentIdx]!.id;
+    const parentPos = parts[parentIdx]!.position;
+    const childPos = parts[i]!.position;
+    const joint = parts[i]!.joint;
+    if (joint) {
+      joint.anchor = [
+        (parentPos[0] + childPos[0]) * 0.5,
+        (parentPos[1] + childPos[1]) * 0.5,
+        (parentPos[2] + childPos[2]) * 0.5,
+      ];
+    }
   }
 
   return {

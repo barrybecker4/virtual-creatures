@@ -9,20 +9,21 @@ export interface TaskScore {
 export interface TaskDefinition {
   id: string;
   description: string;
+  environment: 'land' | 'water';
   score: (state: SimulationState) => TaskScore;
 }
 
 export const walkTask: TaskDefinition = {
   id: 'walk',
-  description: 'Maximize horizontal displacement in a fixed simulation window',
+  description: 'Maximize horizontal displacement on land in a fixed simulation window',
+  environment: 'land',
   score: (state) => {
     const dx = state.rootPosition[0] - state.initialRootPosition[0];
     const dz = state.rootPosition[2] - state.initialRootPosition[2];
     const horizontal = Math.sqrt(dx * dx + dz * dz);
-    // Penalize falling / flying: prefer grounded horizontal progress
     const heightBonus = Math.min(Math.max(state.rootPosition[1], 0), 1.5) * 0.1;
     const tumblePenalty = state.rootPosition[1] < 0.15 ? 2 : 0;
-    const flyPenalty = state.maxHeight > 3 ? (state.maxHeight - 3) * 0.5 : 0;
+    const flyPenalty = state.maxHeight > 2.4 ? (state.maxHeight - 2.4) * 0.8 : 0;
     const fitness = Math.max(0, horizontal + heightBonus - tumblePenalty - flyPenalty);
     return {
       scalarFitness: fitness,
@@ -40,6 +41,7 @@ export const walkTask: TaskDefinition = {
 export const jumpTask: TaskDefinition = {
   id: 'jump',
   description: 'Maximize peak height of the creature root body',
+  environment: 'land',
   score: (state) => ({
     scalarFitness: Math.max(0, state.maxHeight - state.initialRootPosition[1]),
     behaviorDescriptor: [state.maxHeight, state.pathLength],
@@ -50,6 +52,7 @@ export const jumpTask: TaskDefinition = {
 export const reachTask: TaskDefinition = {
   id: 'reach',
   description: 'Minimize distance to a target at (3, 1, 0)',
+  environment: 'land',
   score: (state) => {
     const target: [number, number, number] = [3, 1, 0];
     const d = Math.hypot(
@@ -65,10 +68,41 @@ export const reachTask: TaskDefinition = {
   },
 };
 
+/** Surface height used by the swim world and scorer. */
+export const SWIM_SURFACE_Y = 2.2;
+
+export const swimTask: TaskDefinition = {
+  id: 'swim',
+  description: 'Maximize horizontal displacement while staying submerged (water world)',
+  environment: 'water',
+  score: (state) => {
+    const dx = state.rootPosition[0] - state.initialRootPosition[0];
+    const dz = state.rootPosition[2] - state.initialRootPosition[2];
+    const horizontal = Math.sqrt(dx * dx + dz * dz);
+    const y = state.rootPosition[1];
+    // Prefer mid-water; penalize leaping out or sinking to the floor
+    const depthErr = Math.abs(y - 1.0);
+    const dryPenalty = y > SWIM_SURFACE_Y ? (y - SWIM_SURFACE_Y) * 2 : 0;
+    const sinkPenalty = y < 0.15 ? 1.5 : 0;
+    const fitness = Math.max(0, horizontal - depthErr * 0.25 - dryPenalty - sinkPenalty);
+    return {
+      scalarFitness: fitness,
+      behaviorDescriptor: [horizontal, y],
+      raw: {
+        distance: horizontal,
+        height: y,
+        maxHeight: state.maxHeight,
+        pathLength: state.pathLength,
+      },
+    };
+  },
+};
+
 export const TASKS: Record<string, TaskDefinition> = {
   walk: walkTask,
   jump: jumpTask,
   reach: reachTask,
+  swim: swimTask,
 };
 
 export function getTask(id: string): TaskDefinition {
@@ -77,7 +111,10 @@ export function getTask(id: string): TaskDefinition {
   return t;
 }
 
-/** Analytic controller: oscillator → motor torque target. */
+/**
+ * Oscillator → hinge command in [-1, 1].
+ * Mapped onto joint limits by the simulator (position servo, not raw torque).
+ */
 export function motorCommand(
   neurons: Phenotype['controller']['joints'][0]['neurons'],
   t: number,
@@ -87,16 +124,16 @@ export function motorCommand(
   let motorW = 1;
   for (const n of neurons) {
     if (n.kind === 'oscillator') {
-      osc +=
-        (n.amplitude ?? 0.5) *
-        Math.sin(2 * Math.PI * (n.frequency ?? 1) * t + (n.phase ?? 0));
+      const freq = Math.min(1.6, Math.max(0.15, n.frequency ?? 0.7));
+      const amp = Math.min(1, Math.max(0.05, n.amplitude ?? 0.6));
+      osc += amp * Math.sin(2 * Math.PI * freq * t + (n.phase ?? 0));
     } else if (n.kind === 'sensor') {
-      osc += (n.weight ?? 0.2) * sensorY;
+      osc += (n.weight ?? 0.15) * Math.tanh(sensorY);
     } else if (n.kind === 'motor') {
       motorW = n.weight ?? 1;
     }
   }
-  return osc * motorW;
+  return Math.tanh(osc * motorW);
 }
 
 export type { SimulationFrame };
