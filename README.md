@@ -43,7 +43,7 @@ Everything variational is a pluggable strategy:
 - `SelectionStrategy` — `TournamentSelection`, `NoveltySearchSelection`
 - `EvolutionAlgorithm` — `SimpleGenerationalGA`, `MapElitesAlgorithm`
 
-The UI strategy dropdowns map 1:1 onto these. Physics runs client-side (or Node CLI) via `@dimforge/rapier3d-compat`; Cloudflare orchestrates persistence and LLM proxying only.
+The UI strategy dropdowns map 1:1 onto these. Check **Interactive** to pause after each generation, rate creatures 0–5 stars, and blend those ratings with auto fitness before breeding. Physics runs client-side (or Node CLI) via `@dimforge/rapier3d-compat`; Cloudflare orchestrates persistence and LLM proxying only.
 
 ## Phase coverage
 
@@ -56,6 +56,6 @@ The UI strategy dropdowns map 1:1 onto these. Physics runs client-side (or Node 
 | 4 Cloudflare persistence | Done (D1/R2/KV/DO) |
 | 5 LLM-guided operators | Done (proxy + fallback + scheduled) |
 | 6 MAP-Elites | Done (task behavior grids + archive heatmap) |
-| 7 Human-in-the-loop | Stub (DO `/rate` endpoint) |
+| 7 Human-in-the-loop | Done (rate each generation, blend with auto fitness, DO session) |
 | 8 Eval harness | Done (`pnpm eval`) |
 | 9 Queues scale-out | Not started |

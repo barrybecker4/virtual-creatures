@@ -6,6 +6,7 @@ import { NoveltySearchSelection, TournamentSelection } from '../operators/select
 import { SubtreeCrossover } from '../operators/subtreeCrossover.js';
 import { evaluateGenotype } from '../simulation/simulate.js';
 import { getTask } from '../simulation/tasks.js';
+import { applyHumanRatings } from '../operators/humanFitness.js';
 import type {
   CrossoverStrategy,
   EncodingKind,
@@ -36,6 +37,8 @@ export interface RunConfig {
   crossover: 'subtree' | 'llm-guided';
   selection: 'tournament' | 'novelty';
   algorithm: 'generational' | 'map-elites';
+  /** Pause after each generation for Picbreeder-style ratings. */
+  interactive?: boolean;
   llmBaseUrl?: string;
   recordBestReplay?: boolean;
   onGeneration?: (info: {
@@ -44,6 +47,11 @@ export interface RunConfig {
     best: ScoredGenotype;
     archive?: ArchiveSnapshot;
   }) => void | Promise<void>;
+  /** Interactive mode: called after each generation except the last. */
+  onAwaitHuman?: (info: {
+    generation: number;
+    population: ScoredGenotype[];
+  }) => Promise<{ ratings: Record<string, number>; blend: number } | 'stop'>;
   /** Cap parallel evaluations */
   concurrency?: number;
 }
@@ -163,7 +171,8 @@ export async function runEvolution(config: RunConfig): Promise<{
   for (let gen = 0; gen < config.generations; gen++) {
     population = await evaluatePopulation(genotypes, config.taskId, {
       concurrency: config.concurrency ?? 4,
-      recordBestReplay: config.recordBestReplay && gen === config.generations - 1,
+      recordBestReplay:
+        !!config.recordBestReplay && (config.interactive || gen === config.generations - 1),
     });
     history.push(population.map((p) => ({ ...p.fitness, replay: undefined })));
 
@@ -180,6 +189,12 @@ export async function runEvolution(config: RunConfig): Promise<{
     await config.onGeneration?.({ generation: gen, population, best, archive });
 
     if (gen === config.generations - 1) break;
+
+    if (config.interactive) {
+      const decision = await config.onAwaitHuman?.({ generation: gen, population });
+      if (!decision || decision === 'stop') break;
+      population = applyHumanRatings(population, decision.ratings, decision.blend);
+    }
 
     const ctx: EvolutionContext = {
       runId,

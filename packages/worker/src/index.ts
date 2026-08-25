@@ -1,4 +1,4 @@
-import { LLMGenotypeSchema } from '@vc/shared';
+import { LLMGenotypeSchema, RateRunSchema } from '@vc/shared';
 
 export interface Env {
   DB: D1Database;
@@ -38,7 +38,8 @@ export class EvolutionRun implements DurableObject {
     const url = new URL(request.url);
     if (request.method === 'GET' && url.pathname === '/status') {
       const meta = (await this.state.storage.get('meta')) ?? {};
-      return json(meta);
+      const session = (await this.state.storage.get('session')) ?? null;
+      return json({ meta, session });
     }
     if (request.method === 'POST' && url.pathname === '/advance') {
       const body = (await request.json()) as { generation: number; bestFitness?: number };
@@ -50,10 +51,16 @@ export class EvolutionRun implements DurableObject {
       return json({ ok: true });
     }
     if (request.method === 'POST' && url.pathname === '/rate') {
-      // Human-in-the-loop: store user ratings for interactive evolution (Phase 7)
-      const body = (await request.json()) as { ratings: Record<string, number> };
+      const body = RateRunSchema.parse(await request.json());
+      const session = {
+        generation: body.generation,
+        blend: body.blend,
+        ratings: body.ratings,
+        updatedAt: new Date().toISOString(),
+      };
+      await this.state.storage.put('session', session);
       await this.state.storage.put('ratings', body.ratings);
-      return json({ ok: true });
+      return json({ ok: true, session });
     }
     return json({ error: 'not found' }, 404);
   }
@@ -212,7 +219,37 @@ export default {
           .bind(id)
           .all();
 
-        return json({ run, leaderboard, reasoning });
+        const stub = env.RUNS.get(env.RUNS.idFromName(id));
+        const sessionRes = await stub.fetch('https://run/status');
+        const session = await sessionRes.json();
+
+        return json({ run, leaderboard, reasoning, session });
+      }
+
+      const rateMatch = path.match(/^\/api\/runs\/([^/]+)\/rate$/);
+      if (rateMatch && request.method === 'POST') {
+        const runId = rateMatch[1]!;
+        let body: ReturnType<typeof RateRunSchema.parse>;
+        try {
+          body = RateRunSchema.parse(await request.json());
+        } catch (err) {
+          return json({ error: 'invalid ratings payload', detail: String(err) }, 400);
+        }
+
+        const stub = env.RUNS.get(env.RUNS.idFromName(runId));
+        const doRes = await stub.fetch('https://run/rate', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify(body),
+        });
+
+        await env.DB.prepare(
+          `UPDATE runs SET generation = ?, status = 'paused', updated_at = datetime('now') WHERE id = ?`,
+        )
+          .bind(body.generation, runId)
+          .run();
+
+        return json(await doRes.json());
       }
 
       const genMatch = path.match(/^\/api\/runs\/([^/]+)\/gen$/);

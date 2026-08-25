@@ -14,6 +14,9 @@
     bestReplay,
     statusMessage,
     archive,
+    awaitingHuman,
+    ratings,
+    cloudRunId,
     type ScoredGenotype,
     type RunSetup,
   } from '$lib/stores';
@@ -99,14 +102,28 @@
           );
         }
         statusMessage.set(`Generation ${msg.generation} — best ${msg.bestFitness.toFixed(3)}`);
+        ratings.set({});
+        awaitingHuman.set(!!msg.awaitingHuman);
+        if (msg.awaitingHuman) {
+          statusMessage.set(
+            `Generation ${msg.generation} — rate creatures, then breed the next generation`,
+          );
+        }
+      } else if (msg.type === 'await-ratings') {
+        awaitingHuman.set(true);
+        statusMessage.set(
+          `Generation ${msg.generation} — rate creatures, then breed the next generation`,
+        );
       } else if (msg.type === 'done') {
         running.set(false);
+        awaitingHuman.set(false);
         population.set(msg.population);
         selected.set(msg.best);
         if (msg.best.fitness.replay) bestReplay.set(msg.best.fitness.replay);
         statusMessage.set(`Done — best fitness ${msg.best.fitness.scalarFitness.toFixed(4)}`);
       } else if (msg.type === 'error') {
         running.set(false);
+        awaitingHuman.set(false);
         if (msg.message === 'Aborted') {
           statusMessage.set('Stopped');
           return;
@@ -122,7 +139,7 @@
     worker = null;
   }
 
-  function startRun() {
+  async function startRun() {
     killWorker();
     fitnessHistory.set([]);
     reasoningLog.set([]);
@@ -131,6 +148,9 @@
     population.set([]);
     selected.set(null);
     currentGeneration.set(0);
+    ratings.set({});
+    awaitingHuman.set(false);
+    cloudRunId.set(null);
     running.set(true);
     statusMessage.set('Starting…');
 
@@ -142,6 +162,35 @@
     bindWorker(worker, seq);
 
     lastTaskId = cfg.taskId;
+
+    if (cfg.interactive) {
+      try {
+        const res = await fetch(`${cfg.llmBaseUrl}/api/runs`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            name: `interactive-${cfg.taskId}`,
+            taskId: cfg.taskId,
+            encoding: cfg.encoding,
+            mutation: cfg.mutation,
+            crossover: cfg.crossover,
+            selection: cfg.selection,
+            algorithm: cfg.algorithm,
+            populationSize: Math.max(4, Math.min(64, Number(cfg.populationSize) || 10)),
+            seed: Number(cfg.seed) || 0,
+          }),
+        });
+        if (res.ok) {
+          const created = (await res.json()) as { id?: string };
+          if (created.id) cloudRunId.set(created.id);
+        }
+      } catch {
+        if (seq === runSeq) statusMessage.set('Worker unavailable — ratings stay local this session');
+      }
+    }
+
+    if (seq !== runSeq || !worker) return;
+
     const msg: WorkerIn = {
       type: 'start',
       config: {
@@ -155,6 +204,7 @@
         selection: cfg.selection,
         algorithm: cfg.algorithm,
         llmBaseUrl: cfg.llmBaseUrl,
+        interactive: cfg.interactive,
       },
     };
     worker.postMessage(msg);
@@ -163,7 +213,47 @@
   function stopRun() {
     killWorker();
     running.set(false);
+    awaitingHuman.set(false);
     statusMessage.set('Stopped — change settings and start again');
+  }
+
+  function setRating(id: string, stars: number) {
+    ratings.update((r) => {
+      const current = r[id] ?? 0;
+      const next = current === stars ? 0 : stars;
+      return { ...r, [id]: next };
+    });
+  }
+
+  async function persistRatings() {
+    const id = $cloudRunId;
+    if (!id) return;
+    try {
+      await fetch(`${$setup.llmBaseUrl}/api/runs/${id}/rate`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          generation: $currentGeneration,
+          blend: Number($setup.humanBlend),
+          ratings: $ratings,
+        }),
+      });
+    } catch {
+      /* fail soft — breeding still runs locally */
+    }
+  }
+
+  async function breedNext() {
+    if (!worker || !$awaitingHuman) return;
+    awaitingHuman.set(false);
+    statusMessage.set('Breeding next generation…');
+    await persistRatings();
+    const msg: WorkerIn = {
+      type: 'advance',
+      ratings: $ratings,
+      blend: Number($setup.humanBlend),
+    };
+    worker.postMessage(msg);
   }
 
   function selectCreature(c: ScoredGenotype) {
@@ -299,10 +389,29 @@
       LLM proxy
       <input type="text" bind:value={$setup.llmBaseUrl} disabled={$running} />
     </label>
+    <label class="check">
+      <input type="checkbox" bind:checked={$setup.interactive} disabled={$running} />
+      Interactive (rate each generation)
+    </label>
+    {#if $setup.interactive}
+      <label>
+        Human blend ({$setup.humanBlend.toFixed(2)})
+        <input
+          type="range"
+          min="0"
+          max="1"
+          step="0.05"
+          bind:value={$setup.humanBlend}
+        />
+      </label>
+    {/if}
 
     <div class="actions">
       {#if $running}
         <button onclick={stopRun}>Stop</button>
+        {#if $awaitingHuman}
+          <button class="primary" onclick={breedNext}>Breed next generation</button>
+        {/if}
       {:else}
         <button class="primary" onclick={startRun}>Start evolution</button>
       {/if}
@@ -324,15 +433,29 @@
       <h3 class="pop-label">This generation, best first — click a creature to inspect and play it</h3>
       <div class="pop-grid">
         {#each rankedPopulation as c (c.genotype.id)}
-          <button
-            class="critter"
-            class:active={$selected?.genotype.id === c.genotype.id}
-            onclick={() => selectCreature(c)}
-            title="Play this creature"
-          >
-            <span class="fit">{c.fitness.scalarFitness.toFixed(3)}</span>
-            <span class="id">{c.genotype.id.slice(0, 8)}</span>
-          </button>
+          <div class="critter" class:active={$selected?.genotype.id === c.genotype.id}>
+            <button
+              class="critter-play"
+              onclick={() => selectCreature(c)}
+              title="Play this creature"
+            >
+              <span class="fit">{c.fitness.scalarFitness.toFixed(3)}</span>
+              <span class="id">{c.genotype.id.slice(0, 8)}</span>
+            </button>
+            {#if $setup.interactive && $running}
+              <div class="stars" role="group" aria-label="Rate this creature">
+                {#each [1, 2, 3, 4, 5] as n}
+                  <button
+                    type="button"
+                    class="star"
+                    class:on={($ratings[c.genotype.id] ?? 0) >= n}
+                    onclick={() => setRating(c.genotype.id, n)}
+                    title={`${n} star${n === 1 ? '' : 's'}`}
+                  >★</button>
+                {/each}
+              </div>
+            {/if}
+          </div>
         {/each}
       </div>
     </div>
@@ -436,6 +559,17 @@
   }
   .actions {
     margin-top: 0.75rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.45rem;
+  }
+  .check {
+    flex-direction: row;
+    align-items: center;
+    gap: 0.45rem;
+  }
+  .check input {
+    width: auto;
   }
   .status {
     font-family: var(--font-mono);
@@ -463,13 +597,43 @@
   .critter {
     display: flex;
     flex-direction: column;
-    align-items: flex-start;
-    gap: 0.15rem;
-    padding: 0.45rem 0.5rem;
-    text-align: left;
+    align-items: stretch;
+    gap: 0.2rem;
+    padding: 0.35rem 0.4rem 0.4rem;
+    background: rgba(0, 0, 0, 0.18);
+    border: 1px solid var(--line);
+    border-radius: 8px;
   }
   .critter.active {
     outline: 1px solid var(--accent);
+  }
+  .critter-play {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0.15rem;
+    padding: 0.1rem 0;
+    background: transparent;
+    border: 0;
+    width: 100%;
+    text-align: left;
+  }
+  .stars {
+    display: flex;
+    gap: 0;
+  }
+  .star {
+    padding: 0;
+    margin: 0;
+    background: transparent;
+    border: 0;
+    color: #3a4a40;
+    font-size: 0.85rem;
+    line-height: 1;
+    min-width: 0.95rem;
+  }
+  .star.on {
+    color: #e8c547;
   }
   .fit {
     font-family: var(--font-mono);

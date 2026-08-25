@@ -12,6 +12,8 @@ export interface RunSetup {
   generations: number;
   seed: number;
   llmBaseUrl: string;
+  interactive: boolean;
+  humanBlend: number;
 }
 
 export interface ReasoningEntry {
@@ -42,9 +44,14 @@ export const setup = writable<RunSetup>({
   generations: 8,
   seed: 42,
   llmBaseUrl: 'http://127.0.0.1:8787',
+  interactive: false,
+  humanBlend: 1,
 });
 
 export const running = writable(false);
+export const awaitingHuman = writable(false);
+export const ratings = writable<Record<string, number>>({});
+export const cloudRunId = writable<string | null>(null);
 export const currentGeneration = writable(0);
 export const fitnessHistory = writable<GenerationSnapshot[]>([]);
 export const population = writable<ScoredGenotype[]>([]);

@@ -47,6 +47,15 @@ export const CreateRunSchema = z.object({
 
 export type CreateRunRequest = z.infer<typeof CreateRunSchema>;
 
+/** Picbreeder-style ratings for one generation (interactive evolution). */
+export const RateRunSchema = z.object({
+  generation: z.number().int().nonnegative(),
+  blend: z.number().min(0).max(1).default(1),
+  ratings: z.record(z.number().min(0).max(5)),
+});
+
+export type RateRunRequest = z.infer<typeof RateRunSchema>;
+
 export const GenerationResultSchema = z.object({
   generation: z.number().int().nonnegative(),
   results: z.array(

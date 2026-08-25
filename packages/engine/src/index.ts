@@ -9,6 +9,8 @@ export type { BehaviorSpace, BehaviorAxis } from './simulation/tasks.js';
 export { RandomMutation } from './operators/randomMutation.js';
 export { SubtreeCrossover } from './operators/subtreeCrossover.js';
 export { TournamentSelection, NoveltySearchSelection } from './operators/selection.js';
+export { applyHumanRatings } from './operators/humanFitness.js';
+export type { HumanRatings } from './operators/humanFitness.js';
 export { SimpleGenerationalGA, MapElitesAlgorithm } from './evolution/algorithms.js';
 export type { ArchiveSnapshot, ArchiveCellSnapshot } from './evolution/algorithms.js';
 export { runEvolution, evaluatePopulation, seedPopulation, resolveStrategies } from './evolution/runner.js';

@@ -10,6 +10,7 @@ import { walkTask } from '../simulation/tasks.js';
 import { createRng } from '../util/rng.js';
 import type { EvolutionContext, FitnessResult, ScoredGenotype } from '../types.js';
 import { applyLLMEdit, plateauMacroProbability } from '../llm/llmGuided.js';
+import { applyHumanRatings } from '../operators/humanFitness.js';
 
 function ctx(seed = 1, generation = 0): EvolutionContext {
   return {
@@ -161,6 +162,30 @@ describe('MAP-Elites', () => {
     const snap = map.snapshot();
     expect(snap.occupied).toBe(2);
     expect(snap.axes[0].name).toBe('Distance');
+  });
+});
+
+describe('human ratings blend', () => {
+  it('prefers 5-star picks when blend is 1', () => {
+    const a = createSeedDirectGraph(createRng(1));
+    const b = createSeedDirectGraph(createRng(2));
+    const pop: ScoredGenotype[] = [
+      { genotype: a, fitness: { genotypeId: a.id, scalarFitness: 10 } },
+      { genotype: b, fitness: { genotypeId: b.id, scalarFitness: 1 } },
+    ];
+    const out = applyHumanRatings(pop, { [b.id]: 5, [a.id]: 0 }, 1);
+    expect(out.find((p) => p.genotype.id === b.id)!.fitness.scalarFitness).toBeGreaterThan(
+      out.find((p) => p.genotype.id === a.id)!.fitness.scalarFitness,
+    );
+  });
+
+  it('leaves auto ranking unchanged when blend is 0', () => {
+    const a = createSeedDirectGraph(createRng(1));
+    const pop: ScoredGenotype[] = [
+      { genotype: a, fitness: { genotypeId: a.id, scalarFitness: 7 } },
+    ];
+    const out = applyHumanRatings(pop, { [a.id]: 5 }, 0);
+    expect(out[0]!.fitness.scalarFitness).toBe(7);
   });
 });
 

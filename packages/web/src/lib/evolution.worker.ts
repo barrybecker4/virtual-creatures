@@ -7,7 +7,8 @@ import {
 } from '@vc/engine';
 
 export type WorkerIn =
-  | { type: 'start'; config: Omit<RunConfig, 'onGeneration'> }
+  | { type: 'start'; config: Omit<RunConfig, 'onGeneration' | 'onAwaitHuman'> }
+  | { type: 'advance'; ratings: Record<string, number>; blend: number }
   | { type: 'stop' };
 
 export type WorkerOut =
@@ -19,18 +20,29 @@ export type WorkerOut =
       population: ScoredGenotype[];
       reasoning: Array<{ genotypeId: string; reasoning: string }>;
       archive?: ArchiveSnapshot;
+      awaitingHuman?: boolean;
     }
+  | { type: 'await-ratings'; generation: number }
   | { type: 'done'; best: ScoredGenotype; population: ScoredGenotype[] }
   | { type: 'error'; message: string }
   | { type: 'status'; message: string };
 
 let abort = false;
 let activeRun = 0;
+let advanceWaiter: ((value: { ratings: Record<string, number>; blend: number } | 'stop') => void) | null =
+  null;
 
 self.onmessage = async (ev: MessageEvent<WorkerIn>) => {
   const msg = ev.data;
   if (msg.type === 'stop') {
     abort = true;
+    advanceWaiter?.('stop');
+    advanceWaiter = null;
+    return;
+  }
+  if (msg.type === 'advance') {
+    advanceWaiter?.({ ratings: msg.ratings, blend: msg.blend });
+    advanceWaiter = null;
     return;
   }
   if (msg.type !== 'start') return;
@@ -69,6 +81,7 @@ self.onmessage = async (ev: MessageEvent<WorkerIn>) => {
           },
         }));
 
+        const last = generation >= (msg.config.generations ?? 1) - 1;
         post({
           type: 'generation',
           generation,
@@ -77,6 +90,14 @@ self.onmessage = async (ev: MessageEvent<WorkerIn>) => {
           population: slim,
           reasoning,
           archive,
+          awaitingHuman: !!msg.config.interactive && !last,
+        });
+      },
+      onAwaitHuman: async ({ generation }) => {
+        if (abort || run !== activeRun) return 'stop';
+        post({ type: 'await-ratings', generation });
+        return new Promise((resolve) => {
+          advanceWaiter = resolve;
         });
       },
     });
