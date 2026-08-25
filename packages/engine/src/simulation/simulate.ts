@@ -133,8 +133,72 @@ function applyHydrodynamicDrag(
 function driveHinge(joint: RAPIER.ImpulseJoint, targetAngle: number, water: boolean): void {
   if (joint.type() !== RAPIER.JointType.Revolute) return;
   const revolute = joint as RAPIER.RevoluteImpulseJoint;
-  // Stronger servos in water so paddles actually stroke through drag
-  revolute.configureMotorPosition(targetAngle, water ? 16 : 28, water ? 10 : 6);
+  // Softer land servos reduce joint stretch / explosions; water stays stronger for paddle thrust
+  revolute.configureMotorPosition(targetAngle, water ? 14 : 10, water ? 9 : 8);
+}
+
+const JOINT_ERROR_EXPLODE = 0.35;
+const SPAN_MULT_EXPLODE = 2.2;
+const SPAN_EXTRA_EXPLODE = 0.5;
+
+function computeCom(handles: BodyHandle[]): [number, number, number] {
+  let mx = 0;
+  let my = 0;
+  let mz = 0;
+  let m = 0;
+  for (const h of handles) {
+    const mass = Math.max(1e-6, h.body.mass());
+    const p = h.body.translation();
+    mx += mass * p.x;
+    my += mass * p.y;
+    mz += mass * p.z;
+    m += mass;
+  }
+  if (m <= 0 && handles[0]) {
+    const p = handles[0].body.translation();
+    return [p.x, p.y, p.z];
+  }
+  return [mx / m, my / m, mz / m];
+}
+
+function computeSpan(handles: BodyHandle[]): number {
+  let maxD = 0;
+  for (let i = 0; i < handles.length; i++) {
+    const a = handles[i]!.body.translation();
+    for (let j = i + 1; j < handles.length; j++) {
+      const b = handles[j]!.body.translation();
+      const d = Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
+      if (d > maxD) maxD = d;
+    }
+  }
+  return maxD;
+}
+
+function localAnchorToWorld(
+  body: RAPIER.RigidBody,
+  local: { x: number; y: number; z: number },
+): [number, number, number] {
+  const t = body.translation();
+  const r = body.rotation();
+  const rotated = rotateVec([r.x, r.y, r.z, r.w], [local.x, local.y, local.z]);
+  return [t.x + rotated[0], t.y + rotated[1], t.z + rotated[2]];
+}
+
+/** World-space distance between an impulse joint's two anchors (0 when coincident). */
+function jointAnchorError(joint: RAPIER.ImpulseJoint): number {
+  const w1 = localAnchorToWorld(joint.body1(), joint.anchor1());
+  const w2 = localAnchorToWorld(joint.body2(), joint.anchor2());
+  return Math.hypot(w1[0] - w2[0], w1[1] - w2[1], w1[2] - w2[2]);
+}
+
+function maxJointAnchorError(handles: BodyHandle[]): number {
+  let maxErr = 0;
+  for (const h of handles) {
+    if (!h.joint) continue;
+    const err = jointAnchorError(h.joint);
+    if (err > maxErr) maxErr = err;
+  }
+  return maxErr;
 }
 
 export async function simulate(opts: SimulateOptions): Promise<FitnessResult> {
@@ -147,7 +211,7 @@ export async function simulate(opts: SimulateOptions): Promise<FitnessResult> {
 
   const world = new RAPIER.World({ x: 0, y: -9.81, z: 0 });
   world.timestep = dt;
-  world.numSolverIterations = 12;
+  world.numSolverIterations = 16;
   world.numInternalPgsIterations = 2;
 
   const groundY = water ? -6 : -0.05;
@@ -169,7 +233,7 @@ export async function simulate(opts: SimulateOptions): Promise<FitnessResult> {
       .setCanSleep(false)
       .setLinearDamping(linDamp)
       .setAngularDamping(angDamp)
-      .setCcdEnabled(false)
+      .setCcdEnabled(true)
       .setAdditionalSolverIterations(8);
 
     const body = world.createRigidBody(desc);
@@ -252,6 +316,8 @@ export async function simulate(opts: SimulateOptions): Promise<FitnessResult> {
   }
 
   const initial = rootHandle.body.translation();
+  const initialCom = computeCom(handles);
+  const initialSpan = computeSpan(handles);
   const state: SimulationState = {
     step: 0,
     rootPosition: [initial.x, initial.y, initial.z],
@@ -259,10 +325,19 @@ export async function simulate(opts: SimulateOptions): Promise<FitnessResult> {
     maxHeight: initial.y,
     pathLength: 0,
     initialRootPosition: [initial.x, initial.y, initial.z],
+    comPosition: [...initialCom] as [number, number, number],
+    initialComPosition: [...initialCom] as [number, number, number],
+    comPathLength: 0,
+    maxComHeight: initialCom[1],
+    maxSpan: initialSpan,
+    initialSpan,
+    maxJointError: 0,
+    exploded: false,
   };
 
   const replay: SimulationFrame[] = [];
   let prevPos = { ...initial };
+  let prevCom = { x: initialCom[0], y: initialCom[1], z: initialCom[2] };
 
   for (let step = 0; step < maxSteps; step++) {
     const t = step * dt;
@@ -296,12 +371,14 @@ export async function simulate(opts: SimulateOptions): Promise<FitnessResult> {
 
     world.step();
 
+    let extremeAfterClamp = false;
     for (const h of handles) {
       const v = h.body.linvel();
       const sp = Math.hypot(v.x, v.y, v.z);
       if (sp > 10) {
         const s = 10 / sp;
         h.body.setLinvel({ x: v.x * s, y: v.y * s, z: v.z * s }, true);
+        if (sp > 22) extremeAfterClamp = true;
       }
       const w = h.body.angvel();
       const wsp = Math.hypot(w.x, w.y, w.z);
@@ -321,6 +398,23 @@ export async function simulate(opts: SimulateOptions): Promise<FitnessResult> {
     state.step = step;
     prevPos = { x: rp.x, y: rp.y, z: rp.z };
 
+    const com = computeCom(handles);
+    const comDist = Math.hypot(com[0] - prevCom.x, com[1] - prevCom.y, com[2] - prevCom.z);
+    state.comPathLength += comDist;
+    state.comPosition = com;
+    state.maxComHeight = Math.max(state.maxComHeight, com[1]);
+    prevCom = { x: com[0], y: com[1], z: com[2] };
+
+    const span = computeSpan(handles);
+    state.maxSpan = Math.max(state.maxSpan, span);
+    const jointErr = maxJointAnchorError(handles);
+    state.maxJointError = Math.max(state.maxJointError, jointErr);
+
+    const spanLimit = state.initialSpan * SPAN_MULT_EXPLODE + SPAN_EXTRA_EXPLODE;
+    if (jointErr > JOINT_ERROR_EXPLODE || span > spanLimit || extremeAfterClamp) {
+      state.exploded = true;
+    }
+
     if (opts.recordReplay && step % replayStride === 0) {
       replay.push({
         t,
@@ -337,6 +431,8 @@ export async function simulate(opts: SimulateOptions): Promise<FitnessResult> {
         }),
       });
     }
+
+    if (state.exploded) break;
 
     const yCap = water ? 12 : 4.5;
     if (rp.y < -8 || rp.y > yCap || Math.abs(rp.x) > 40 || Math.abs(rp.z) > 40) break;

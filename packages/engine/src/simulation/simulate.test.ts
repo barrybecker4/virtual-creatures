@@ -47,4 +47,14 @@ describe('rapier simulation', () => {
     expect(result.raw?.distance ?? 0).toBeGreaterThan(0.4);
     expect(result.raw?.height ?? 0).toBeGreaterThan(0.2);
   }, 30_000);
+
+  it('keeps the seed walker intact (no explode)', async () => {
+    await initRapier();
+    const g = createSeedDirectGraph(createRng(42));
+    const result = await evaluateGenotype(g, 'walk', { maxSteps: 180 });
+    expect(result.raw?.exploded ?? 1).toBe(0);
+    expect(Number.isFinite(result.scalarFitness)).toBe(true);
+    expect(result.raw?.span ?? 0).toBeGreaterThan(0);
+    expect((result.raw?.jointError ?? 1) as number).toBeLessThan(0.35);
+  }, 30_000);
 });

@@ -27,7 +27,7 @@ export interface TaskDefinition {
 
 export const walkTask: TaskDefinition = {
   id: 'walk',
-  description: 'Maximize horizontal displacement on land in a fixed simulation window',
+  description: 'Maximize whole-body (COM) horizontal displacement on land without exploding',
   environment: 'land',
   behaviorSpace: {
     binsPerDim: 10,
@@ -37,29 +37,41 @@ export const walkTask: TaskDefinition = {
     ],
   },
   score: (state) => {
-    const dx = state.rootPosition[0] - state.initialRootPosition[0];
-    const dz = state.rootPosition[2] - state.initialRootPosition[2];
+    const dx = state.comPosition[0] - state.initialComPosition[0];
+    const dz = state.comPosition[2] - state.initialComPosition[2];
     const horizontal = Math.sqrt(dx * dx + dz * dz);
-    const heightBonus = Math.min(Math.max(state.rootPosition[1], 0), 1.5) * 0.1;
-    const tumblePenalty = state.rootPosition[1] < 0.15 ? 2 : 0;
-    const flyPenalty = state.maxHeight > 2.4 ? (state.maxHeight - 2.4) * 0.8 : 0;
-    const fitness = Math.max(0, horizontal + heightBonus - tumblePenalty - flyPenalty);
+    const raw = {
+      distance: horizontal,
+      comDistance: horizontal,
+      height: state.comPosition[1],
+      maxHeight: state.maxComHeight,
+      pathLength: state.comPathLength,
+      span: state.maxSpan,
+      jointError: state.maxJointError,
+      exploded: state.exploded ? 1 : 0,
+    };
+    if (state.exploded) {
+      return { scalarFitness: 0, behaviorDescriptor: [0, state.maxComHeight], raw };
+    }
+    // Prefer net travel over thrashing / spinning in place
+    const efficiency = horizontal / (state.comPathLength + 0.35);
+    const heightBonus = Math.min(Math.max(state.comPosition[1], 0), 1.5) * 0.05;
+    const flyPenalty = state.maxComHeight > 2.4 ? (state.maxComHeight - 2.4) * 1.2 : 0;
+    const fitness = Math.max(
+      0,
+      horizontal * (0.55 + 0.45 * Math.min(1, efficiency)) + heightBonus - flyPenalty,
+    );
     return {
       scalarFitness: fitness,
-      behaviorDescriptor: [horizontal, state.maxHeight],
-      raw: {
-        distance: horizontal,
-        height: state.rootPosition[1],
-        maxHeight: state.maxHeight,
-        pathLength: state.pathLength,
-      },
+      behaviorDescriptor: [horizontal, state.maxComHeight],
+      raw,
     };
   },
 };
 
 export const jumpTask: TaskDefinition = {
   id: 'jump',
-  description: 'Maximize peak height of the creature root body',
+  description: 'Maximize peak height of the creature center of mass',
   environment: 'land',
   behaviorSpace: {
     binsPerDim: 10,
@@ -68,16 +80,29 @@ export const jumpTask: TaskDefinition = {
       { name: 'Path length', range: [0, 25] },
     ],
   },
-  score: (state) => ({
-    scalarFitness: Math.max(0, state.maxHeight - state.initialRootPosition[1]),
-    behaviorDescriptor: [state.maxHeight, state.pathLength],
-    raw: { maxHeight: state.maxHeight, pathLength: state.pathLength },
-  }),
+  score: (state) => {
+    const peak = Math.max(0, state.maxComHeight - state.initialComPosition[1]);
+    const raw = {
+      maxHeight: state.maxComHeight,
+      pathLength: state.comPathLength,
+      span: state.maxSpan,
+      jointError: state.maxJointError,
+      exploded: state.exploded ? 1 : 0,
+    };
+    if (state.exploded) {
+      return { scalarFitness: 0, behaviorDescriptor: [0, state.comPathLength], raw };
+    }
+    return {
+      scalarFitness: peak,
+      behaviorDescriptor: [state.maxComHeight, state.comPathLength],
+      raw,
+    };
+  },
 };
 
 export const reachTask: TaskDefinition = {
   id: 'reach',
-  description: 'Minimize distance to a target at (3, 1, 0)',
+  description: 'Minimize COM distance to a target at (3, 1, 0)',
   environment: 'land',
   behaviorSpace: {
     binsPerDim: 10,
@@ -89,14 +114,23 @@ export const reachTask: TaskDefinition = {
   score: (state) => {
     const target: [number, number, number] = [3, 1, 0];
     const d = Math.hypot(
-      state.rootPosition[0] - target[0],
-      state.rootPosition[1] - target[1],
-      state.rootPosition[2] - target[2],
+      state.comPosition[0] - target[0],
+      state.comPosition[1] - target[1],
+      state.comPosition[2] - target[2],
     );
+    const raw = {
+      distanceToTarget: d,
+      span: state.maxSpan,
+      jointError: state.maxJointError,
+      exploded: state.exploded ? 1 : 0,
+    };
+    if (state.exploded) {
+      return { scalarFitness: 0, behaviorDescriptor: [d, state.maxComHeight], raw };
+    }
     return {
       scalarFitness: Math.max(0, 10 - d),
-      behaviorDescriptor: [d, state.maxHeight],
-      raw: { distanceToTarget: d },
+      behaviorDescriptor: [d, state.maxComHeight],
+      raw,
     };
   },
 };
@@ -106,7 +140,7 @@ export const SWIM_SURFACE_Y = 2.2;
 
 export const swimTask: TaskDefinition = {
   id: 'swim',
-  description: 'Maximize horizontal displacement while staying submerged (water world)',
+  description: 'Maximize COM horizontal displacement while staying submerged (water world)',
   environment: 'water',
   behaviorSpace: {
     binsPerDim: 10,
@@ -116,15 +150,27 @@ export const swimTask: TaskDefinition = {
     ],
   },
   score: (state) => {
-    const dx = state.rootPosition[0] - state.initialRootPosition[0];
-    const dz = state.rootPosition[2] - state.initialRootPosition[2];
+    const dx = state.comPosition[0] - state.initialComPosition[0];
+    const dz = state.comPosition[2] - state.initialComPosition[2];
     const horizontal = Math.sqrt(dx * dx + dz * dz);
-    const y = state.rootPosition[1];
+    const y = state.comPosition[1];
     const depthErr = Math.abs(y - 1.0);
     const dryPenalty = y > SWIM_SURFACE_Y ? (y - SWIM_SURFACE_Y) * 2 : 0;
     const sinkPenalty = y < 0.2 ? 2 : 0;
-    // Prefer actual translation over thrashing in place
-    const efficiency = horizontal / (state.pathLength + 0.35);
+    const efficiency = horizontal / (state.comPathLength + 0.35);
+    const raw = {
+      distance: horizontal,
+      comDistance: horizontal,
+      height: y,
+      maxHeight: state.maxComHeight,
+      pathLength: state.comPathLength,
+      span: state.maxSpan,
+      jointError: state.maxJointError,
+      exploded: state.exploded ? 1 : 0,
+    };
+    if (state.exploded) {
+      return { scalarFitness: 0, behaviorDescriptor: [0, y], raw };
+    }
     const fitness = Math.max(
       0,
       horizontal * (0.55 + 0.45 * Math.min(1, efficiency)) - depthErr * 0.2 - dryPenalty - sinkPenalty,
@@ -132,12 +178,7 @@ export const swimTask: TaskDefinition = {
     return {
       scalarFitness: fitness,
       behaviorDescriptor: [horizontal, y],
-      raw: {
-        distance: horizontal,
-        height: y,
-        maxHeight: state.maxHeight,
-        pathLength: state.pathLength,
-      },
+      raw,
     };
   },
 };

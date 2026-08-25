@@ -187,4 +187,17 @@ export interface SimulationState {
   maxHeight: number;
   pathLength: number;
   initialRootPosition: [number, number, number];
+  /** Mass-weighted center of mass (preferred for locomotion fitness). */
+  comPosition: [number, number, number];
+  initialComPosition: [number, number, number];
+  comPathLength: number;
+  /** Peak COM height during the episode. */
+  maxComHeight: number;
+  /** Max pairwise part-origin distance seen so far. */
+  maxSpan: number;
+  initialSpan: number;
+  /** Peak world-space joint-anchor separation. */
+  maxJointError: number;
+  /** True if the assembly stretched / flew apart. */
+  exploded: boolean;
 }
