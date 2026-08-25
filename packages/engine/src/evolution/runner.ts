@@ -1,6 +1,6 @@
 import { createSeedCppn } from '../encodings/cppn.js';
 import { createSeedDirectGraph } from '../encodings/directGraph.js';
-import { MapElitesAlgorithm, SimpleGenerationalGA } from '../evolution/algorithms.js';
+import { MapElitesAlgorithm, SimpleGenerationalGA, type ArchiveSnapshot } from '../evolution/algorithms.js';
 import { RandomMutation } from '../operators/randomMutation.js';
 import { NoveltySearchSelection, TournamentSelection } from '../operators/selection.js';
 import { SubtreeCrossover } from '../operators/subtreeCrossover.js';
@@ -42,6 +42,7 @@ export interface RunConfig {
     generation: number;
     population: ScoredGenotype[];
     best: ScoredGenotype;
+    archive?: ArchiveSnapshot;
   }) => void | Promise<void>;
   /** Cap parallel evaluations */
   concurrency?: number;
@@ -73,8 +74,11 @@ export function resolveStrategies(config: RunConfig): {
   const selection: SelectionStrategy =
     config.selection === 'novelty' ? new NoveltySearchSelection() : new TournamentSelection(3);
 
+  const task = getTask(config.taskId);
   const algorithm: EvolutionAlgorithm =
-    config.algorithm === 'map-elites' ? new MapElitesAlgorithm() : new SimpleGenerationalGA();
+    config.algorithm === 'map-elites'
+      ? new MapElitesAlgorithm(task.behaviorSpace)
+      : new SimpleGenerationalGA();
 
   return { mutation, crossover, selection, algorithm };
 }
@@ -166,7 +170,14 @@ export async function runEvolution(config: RunConfig): Promise<{
     const best = population.reduce((a, b) =>
       a.fitness.scalarFitness >= b.fitness.scalarFitness ? a : b,
     );
-    await config.onGeneration?.({ generation: gen, population, best });
+
+    let archive: ArchiveSnapshot | undefined;
+    if (ops.algorithm instanceof MapElitesAlgorithm) {
+      ops.algorithm.ingest(population);
+      archive = ops.algorithm.snapshot();
+    }
+
+    await config.onGeneration?.({ generation: gen, population, best, archive });
 
     if (gen === config.generations - 1) break;
 

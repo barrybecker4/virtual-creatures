@@ -2,6 +2,7 @@
   import { onDestroy } from 'svelte';
   import CreatureViewer from '$lib/CreatureViewer.svelte';
   import FitnessChart from '$lib/FitnessChart.svelte';
+  import ArchiveHeatmap from '$lib/ArchiveHeatmap.svelte';
   import {
     setup,
     running,
@@ -12,9 +13,11 @@
     reasoningLog,
     bestReplay,
     statusMessage,
+    archive,
     type ScoredGenotype,
     type RunSetup,
   } from '$lib/stores';
+  import type { ArchiveCellSnapshot } from '@vc/engine';
   import type { WorkerIn, WorkerOut } from '$lib/evolution.worker';
   import type { PlaybackIn, PlaybackOut } from '$lib/playback.worker';
 
@@ -82,6 +85,7 @@
           null;
         selected.set(best);
         if (best?.fitness.replay) bestReplay.set(best.fitness.replay);
+        archive.set(msg.archive ?? null);
         if (msg.reasoning.length) {
           reasoningLog.update((log) =>
             [
@@ -123,6 +127,7 @@
     fitnessHistory.set([]);
     reasoningLog.set([]);
     bestReplay.set(null);
+    archive.set(null);
     population.set([]);
     selected.set(null);
     currentGeneration.set(0);
@@ -177,6 +182,17 @@
       genotype: c.genotype,
     };
     pw.postMessage(msg);
+  }
+
+  function selectArchiveCell(cell: ArchiveCellSnapshot) {
+    selectCreature({
+      genotype: cell.genotype,
+      fitness: {
+        genotypeId: cell.genotype.id,
+        scalarFitness: cell.fitness,
+        behaviorDescriptor: cell.behaviorDescriptor,
+      },
+    });
   }
 
   async function favoriteSelected() {
@@ -320,6 +336,10 @@
         {/each}
       </div>
     </div>
+
+    {#if $archive}
+      <ArchiveHeatmap archive={$archive} onSelect={selectArchiveCell} />
+    {/if}
   </section>
 
   <aside class="panel inspector">
@@ -335,6 +355,7 @@
             parents: $selected.genotype.parentIds,
             generation: $selected.genotype.generation,
             raw: $selected.fitness.raw,
+            behavior: $selected.fitness.behaviorDescriptor,
             metadata: $selected.genotype.metadata,
           },
           null,

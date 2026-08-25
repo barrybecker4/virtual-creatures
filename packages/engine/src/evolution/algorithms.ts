@@ -7,6 +7,30 @@ import type {
   ScoredGenotype,
   SelectionStrategy,
 } from '../types.js';
+import type { BehaviorSpace, BehaviorAxis } from '../simulation/tasks.js';
+
+export interface ArchiveCellSnapshot {
+  x: number;
+  y: number;
+  fitness: number;
+  behaviorDescriptor: number[];
+  genotype: Genotype;
+}
+
+export interface ArchiveSnapshot {
+  binsPerDim: number;
+  axes: [BehaviorAxis, BehaviorAxis];
+  cells: ArchiveCellSnapshot[];
+  occupied: number;
+}
+
+const DEFAULT_SPACE: BehaviorSpace = {
+  binsPerDim: 10,
+  axes: [
+    { name: 'Distance', range: [0, 12] },
+    { name: 'Peak height', range: [0, 3] },
+  ],
+};
 
 export class SimpleGenerationalGA implements EvolutionAlgorithm {
   constructor(
@@ -67,28 +91,31 @@ export class SimpleGenerationalGA implements EvolutionAlgorithm {
 export class MapElitesAlgorithm implements EvolutionAlgorithm {
   private archive = new Map<string, ScoredGenotype>();
 
-  constructor(
-    private readonly binsPerDim = 10,
-    private readonly bdRanges: Array<[number, number]> = [
-      [0, 5],
-      [0, 3],
-    ],
-  ) {}
+  constructor(private readonly space: BehaviorSpace = DEFAULT_SPACE) {}
 
   getArchive(): Map<string, ScoredGenotype> {
     return this.archive;
   }
 
+  private bins(): number {
+    return this.space.binsPerDim;
+  }
+
+  private binIndex(value: number, axis: BehaviorAxis): number {
+    const [lo, hi] = axis.range;
+    const t = Math.max(0, Math.min(0.999, (value - lo) / (hi - lo || 1)));
+    return Math.floor(t * this.bins());
+  }
+
+  cellCoords(bd: number[] | undefined): { x: number; y: number } {
+    const x = this.binIndex(bd?.[0] ?? 0, this.space.axes[0]);
+    const y = this.binIndex(bd?.[1] ?? 0, this.space.axes[1]);
+    return { x, y };
+  }
+
   private cellKey(bd: number[] | undefined): string {
-    if (!bd || bd.length === 0) return '0,0';
-    const parts: string[] = [];
-    for (let i = 0; i < this.bdRanges.length; i++) {
-      const [lo, hi] = this.bdRanges[i]!;
-      const v = bd[i] ?? 0;
-      const t = Math.max(0, Math.min(0.999, (v - lo) / (hi - lo || 1)));
-      parts.push(String(Math.floor(t * this.binsPerDim)));
-    }
-    return parts.join(',');
+    const { x, y } = this.cellCoords(bd);
+    return `${x},${y}`;
   }
 
   ingest(scored: ScoredGenotype[]): void {
@@ -99,6 +126,26 @@ export class MapElitesAlgorithm implements EvolutionAlgorithm {
         this.archive.set(key, s);
       }
     }
+  }
+
+  snapshot(): ArchiveSnapshot {
+    const cells: ArchiveCellSnapshot[] = [];
+    for (const elite of this.archive.values()) {
+      const { x, y } = this.cellCoords(elite.fitness.behaviorDescriptor);
+      cells.push({
+        x,
+        y,
+        fitness: elite.fitness.scalarFitness,
+        behaviorDescriptor: elite.fitness.behaviorDescriptor ?? [0, 0],
+        genotype: elite.genotype,
+      });
+    }
+    return {
+      binsPerDim: this.bins(),
+      axes: this.space.axes,
+      cells,
+      occupied: cells.length,
+    };
   }
 
   async runGeneration(

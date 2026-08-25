@@ -55,7 +55,7 @@ The UI strategy dropdowns map 1:1 onto these. Physics runs client-side (or Node 
 | 3 CPPN encoding | Done |
 | 4 Cloudflare persistence | Done (D1/R2/KV/DO) |
 | 5 LLM-guided operators | Done (proxy + fallback + scheduled) |
-| 6 MAP-Elites | Done (algorithm + UI option) |
+| 6 MAP-Elites | Done (task behavior grids + archive heatmap) |
 | 7 Human-in-the-loop | Stub (DO `/rate` endpoint) |
 | 8 Eval harness | Done (`pnpm eval`) |
 | 9 Queues scale-out | Not started |

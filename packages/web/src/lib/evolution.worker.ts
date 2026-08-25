@@ -1,6 +1,7 @@
 /// <reference lib="webworker" />
 import {
   runEvolution,
+  type ArchiveSnapshot,
   type RunConfig,
   type ScoredGenotype,
 } from '@vc/engine';
@@ -17,6 +18,7 @@ export type WorkerOut =
       meanFitness: number;
       population: ScoredGenotype[];
       reasoning: Array<{ genotypeId: string; reasoning: string }>;
+      archive?: ArchiveSnapshot;
     }
   | { type: 'done'; best: ScoredGenotype; population: ScoredGenotype[] }
   | { type: 'error'; message: string }
@@ -46,7 +48,7 @@ self.onmessage = async (ev: MessageEvent<WorkerIn>) => {
       ...msg.config,
       concurrency: 2,
       recordBestReplay: true,
-      onGeneration: async ({ generation, population, best }) => {
+      onGeneration: async ({ generation, population, best, archive }) => {
         if (abort || run !== activeRun) throw new Error('Aborted');
         const mean =
           population.reduce((s, p) => s + p.fitness.scalarFitness, 0) / population.length;
@@ -59,7 +61,6 @@ self.onmessage = async (ev: MessageEvent<WorkerIn>) => {
           })
           .filter(Boolean) as Array<{ genotypeId: string; reasoning: string }>;
 
-        // Strip heavy replays from non-best for message size
         const slim = population.map((p) => ({
           ...p,
           fitness: {
@@ -75,6 +76,7 @@ self.onmessage = async (ev: MessageEvent<WorkerIn>) => {
           meanFitness: mean,
           population: slim,
           reasoning,
+          archive,
         });
       },
     });

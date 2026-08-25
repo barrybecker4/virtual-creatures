@@ -6,10 +6,22 @@ export interface TaskScore {
   raw?: Record<string, number>;
 }
 
+export interface BehaviorAxis {
+  name: string;
+  range: [number, number];
+}
+
+/** 2D MAP-Elites feature space for a task. */
+export interface BehaviorSpace {
+  binsPerDim: number;
+  axes: [BehaviorAxis, BehaviorAxis];
+}
+
 export interface TaskDefinition {
   id: string;
   description: string;
   environment: 'land' | 'water';
+  behaviorSpace: BehaviorSpace;
   score: (state: SimulationState) => TaskScore;
 }
 
@@ -17,6 +29,13 @@ export const walkTask: TaskDefinition = {
   id: 'walk',
   description: 'Maximize horizontal displacement on land in a fixed simulation window',
   environment: 'land',
+  behaviorSpace: {
+    binsPerDim: 10,
+    axes: [
+      { name: 'Distance', range: [0, 12] },
+      { name: 'Peak height', range: [0, 2.8] },
+    ],
+  },
   score: (state) => {
     const dx = state.rootPosition[0] - state.initialRootPosition[0];
     const dz = state.rootPosition[2] - state.initialRootPosition[2];
@@ -42,6 +61,13 @@ export const jumpTask: TaskDefinition = {
   id: 'jump',
   description: 'Maximize peak height of the creature root body',
   environment: 'land',
+  behaviorSpace: {
+    binsPerDim: 10,
+    axes: [
+      { name: 'Peak height', range: [0, 4] },
+      { name: 'Path length', range: [0, 25] },
+    ],
+  },
   score: (state) => ({
     scalarFitness: Math.max(0, state.maxHeight - state.initialRootPosition[1]),
     behaviorDescriptor: [state.maxHeight, state.pathLength],
@@ -53,6 +79,13 @@ export const reachTask: TaskDefinition = {
   id: 'reach',
   description: 'Minimize distance to a target at (3, 1, 0)',
   environment: 'land',
+  behaviorSpace: {
+    binsPerDim: 10,
+    axes: [
+      { name: 'Dist. to target', range: [0, 8] },
+      { name: 'Peak height', range: [0, 3] },
+    ],
+  },
   score: (state) => {
     const target: [number, number, number] = [3, 1, 0];
     const d = Math.hypot(
@@ -75,6 +108,13 @@ export const swimTask: TaskDefinition = {
   id: 'swim',
   description: 'Maximize horizontal displacement while staying submerged (water world)',
   environment: 'water',
+  behaviorSpace: {
+    binsPerDim: 10,
+    axes: [
+      { name: 'Distance', range: [0, 12] },
+      { name: 'Depth (y)', range: [0, 2.5] },
+    ],
+  },
   score: (state) => {
     const dx = state.rootPosition[0] - state.initialRootPosition[0];
     const dz = state.rootPosition[2] - state.initialRootPosition[2];

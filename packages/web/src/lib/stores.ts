@@ -1,5 +1,5 @@
 import { writable } from 'svelte/store';
-import type { FitnessResult, Genotype, ScoredGenotype, SimulationFrame } from '@vc/engine';
+import type { FitnessResult, Genotype, ScoredGenotype, SimulationFrame, ArchiveSnapshot } from '@vc/engine';
 
 export interface RunSetup {
   taskId: 'walk' | 'jump' | 'reach' | 'swim';
@@ -52,5 +52,6 @@ export const selected = writable<ScoredGenotype | null>(null);
 export const reasoningLog = writable<ReasoningEntry[]>([]);
 export const bestReplay = writable<SimulationFrame[] | null>(null);
 export const statusMessage = writable('Idle');
+export const archive = writable<ArchiveSnapshot | null>(null);
 
 export type { FitnessResult, Genotype, ScoredGenotype, SimulationFrame };
