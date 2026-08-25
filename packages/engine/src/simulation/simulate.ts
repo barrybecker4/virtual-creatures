@@ -36,13 +36,16 @@ interface BodyHandle {
 function createColliderDesc(
   shape: 'box' | 'capsule',
   dims: [number, number, number],
+  density: number,
 ): RAPIER.ColliderDesc {
   if (shape === 'capsule') {
     const radius = Math.max(dims[0], dims[2]) * 0.5;
     const halfHeight = Math.max(0.05, dims[1] * 0.5 - radius);
-    return RAPIER.ColliderDesc.capsule(halfHeight, radius).setDensity(1.1);
+    return RAPIER.ColliderDesc.capsule(halfHeight, radius).setDensity(density);
   }
-  return RAPIER.ColliderDesc.cuboid(dims[0] * 0.5, dims[1] * 0.5, dims[2] * 0.5).setDensity(1.0);
+  return RAPIER.ColliderDesc.cuboid(dims[0] * 0.5, dims[1] * 0.5, dims[2] * 0.5).setDensity(
+    density,
+  );
 }
 
 function rotateVec(
@@ -72,10 +75,66 @@ function worldOffsetToLocal(
   return { x: v[0], y: v[1], z: v[2] };
 }
 
-function driveHinge(joint: RAPIER.ImpulseJoint, targetAngle: number): void {
+function localToWorld(
+  q: [number, number, number, number],
+  v: [number, number, number],
+): [number, number, number] {
+  return rotateVec(q, v);
+}
+
+function worldToLocal(
+  q: [number, number, number, number],
+  v: [number, number, number],
+): [number, number, number] {
+  return rotateVec([-q[0], -q[1], -q[2], q[3]], v);
+}
+
+/**
+ * Drag-based swimming: quadratic resistance scales with the face area
+ * pointing along each body axis. Thin fins/paddles therefore make thrust
+ * when they slap water face-on, and slip when they slice edge-on.
+ */
+function applyHydrodynamicDrag(
+  body: RAPIER.RigidBody,
+  dims: [number, number, number],
+  submerged: number,
+): void {
+  if (submerged <= 0) return;
+  const rot = body.rotation();
+  const q: [number, number, number, number] = [rot.x, rot.y, rot.z, rot.w];
+  const lin = body.linvel();
+  const ang = body.angvel();
+  const vLocal = worldToLocal(q, [lin.x, lin.y, lin.z]);
+  const wLocal = worldToLocal(q, [ang.x, ang.y, ang.z]);
+  const area: [number, number, number] = [
+    dims[1] * dims[2],
+    dims[0] * dims[2],
+    dims[0] * dims[1],
+  ];
+  const k = 6 * submerged;
+  const fLocal: [number, number, number] = [
+    -k * area[0] * vLocal[0] * Math.abs(vLocal[0]),
+    -k * area[1] * vLocal[1] * Math.abs(vLocal[1]),
+    -k * area[2] * vLocal[2] * Math.abs(vLocal[2]),
+  ];
+  const fWorld = localToWorld(q, fLocal);
+  body.addForce({ x: fWorld[0], y: fWorld[1], z: fWorld[2] }, true);
+
+  const kSpin = 0.35 * submerged;
+  const tauLocal: [number, number, number] = [
+    -kSpin * area[0] * wLocal[0] * Math.abs(wLocal[0]),
+    -kSpin * area[1] * wLocal[1] * Math.abs(wLocal[1]),
+    -kSpin * area[2] * wLocal[2] * Math.abs(wLocal[2]),
+  ];
+  const tauWorld = localToWorld(q, tauLocal);
+  body.addTorque({ x: tauWorld[0], y: tauWorld[1], z: tauWorld[2] }, true);
+}
+
+function driveHinge(joint: RAPIER.ImpulseJoint, targetAngle: number, water: boolean): void {
   if (joint.type() !== RAPIER.JointType.Revolute) return;
   const revolute = joint as RAPIER.RevoluteImpulseJoint;
-  revolute.configureMotorPosition(targetAngle, 28, 6);
+  // Stronger servos in water so paddles actually stroke through drag
+  revolute.configureMotorPosition(targetAngle, water ? 16 : 28, water ? 10 : 6);
 }
 
 export async function simulate(opts: SimulateOptions): Promise<FitnessResult> {
@@ -88,7 +147,8 @@ export async function simulate(opts: SimulateOptions): Promise<FitnessResult> {
 
   const world = new RAPIER.World({ x: 0, y: -9.81, z: 0 });
   world.timestep = dt;
-  world.numSolverIterations = 8;
+  world.numSolverIterations = 12;
+  world.numInternalPgsIterations = 2;
 
   const groundY = water ? -6 : -0.05;
   const ground = world.createRigidBody(RAPIER.RigidBodyDesc.fixed().setTranslation(0, groundY, 0));
@@ -101,20 +161,22 @@ export async function simulate(opts: SimulateOptions): Promise<FitnessResult> {
   const byPartId = new Map<string, BodyHandle>();
 
   for (const part of opts.phenotype.bodyPlan.parts) {
-    const linDamp = water ? 1.8 : 0.35;
-    const angDamp = water ? 2.4 : 1.4;
+    const linDamp = water ? 0.12 : 0.35;
+    const angDamp = water ? 0.35 : 1.4;
     const desc = RAPIER.RigidBodyDesc.dynamic()
       .setTranslation(...part.position)
       .setRotation({ x: part.rotation[0], y: part.rotation[1], z: part.rotation[2], w: part.rotation[3] })
       .setCanSleep(false)
       .setLinearDamping(linDamp)
       .setAngularDamping(angDamp)
-      .setCcdEnabled(true);
+      .setCcdEnabled(false)
+      .setAdditionalSolverIterations(8);
 
     const body = world.createRigidBody(desc);
-    const col = createColliderDesc(part.shape, part.dimensions);
+    const col = createColliderDesc(part.shape, part.dimensions, water ? 35 : 1.0);
     col.setFriction(water ? 0.15 : 0.9).setRestitution(0);
     world.createCollider(col, body);
+    body.setAdditionalSolverIterations(8);
 
     const handle: BodyHandle = {
       partId: part.id,
@@ -213,28 +275,41 @@ export async function simulate(opts: SimulateOptions): Promise<FitnessResult> {
       const mid = (lo + hi) * 0.5;
       const half = (hi - lo) * 0.5;
       const target = mid + cmd * half;
-      driveHinge(h.joint, target);
+      driveHinge(h.joint, target, water);
     }
 
     if (water) {
       for (const h of handles) {
         const p = h.body.translation();
-        const v = h.body.linvel();
-        const w = h.body.angvel();
         const mass = h.body.mass();
         const depth = SWIM_SURFACE_Y - p.y;
-        const submerged = Math.max(0, Math.min(1, (depth + 0.35) / 0.7));
+        const submerged = Math.max(0, Math.min(1, (depth + 0.4) / 0.8));
         if (submerged > 0) {
-          h.body.addForce({ x: 0, y: 9.81 * mass * 1.08 * submerged, z: 0 }, true);
-          const speed = Math.hypot(v.x, v.y, v.z);
-          const qDrag = 1.6 * speed * submerged;
-          h.body.addForce({ x: -v.x * qDrag, y: -v.y * qDrag, z: -v.z * qDrag }, true);
-          h.body.addTorque({ x: -w.x * 0.08, y: -w.y * 0.08, z: -w.z * 0.08 }, true);
+          h.body.addForce({ x: 0, y: 9.81 * mass * submerged, z: 0 }, true);
+          applyHydrodynamicDrag(h.body, h.dimensions, submerged);
         }
+        // Soft restoring force so they stay in the water column instead of launching out
+        const targetY = 1.05;
+        h.body.addForce({ x: 0, y: (targetY - p.y) * mass * 6, z: 0 }, true);
       }
     }
 
     world.step();
+
+    for (const h of handles) {
+      const v = h.body.linvel();
+      const sp = Math.hypot(v.x, v.y, v.z);
+      if (sp > 10) {
+        const s = 10 / sp;
+        h.body.setLinvel({ x: v.x * s, y: v.y * s, z: v.z * s }, true);
+      }
+      const w = h.body.angvel();
+      const wsp = Math.hypot(w.x, w.y, w.z);
+      if (wsp > 16) {
+        const s = 16 / wsp;
+        h.body.setAngvel({ x: w.x * s, y: w.y * s, z: w.z * s }, true);
+      }
+    }
 
     const rp = rootHandle.body.translation();
     const rv = rootHandle.body.linvel();
@@ -266,7 +341,7 @@ export async function simulate(opts: SimulateOptions): Promise<FitnessResult> {
     const yCap = water ? 12 : 4.5;
     if (rp.y < -8 || rp.y > yCap || Math.abs(rp.x) > 40 || Math.abs(rp.z) > 40) break;
     const speed = Math.hypot(rv.x, rv.y, rv.z);
-    if (speed > 18) break;
+    if (speed > (water ? 12 : 18)) break;
   }
 
   const scored = opts.task.score(state);

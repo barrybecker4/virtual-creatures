@@ -129,11 +129,13 @@ export function seedPopulation(
   encoding: EncodingKind,
   n: number,
   rng: () => number,
+  taskId = 'walk',
 ): Genotype[] {
+  const variant = taskId === 'swim' ? 'swimmer' : 'walker';
   const out: Genotype[] = [];
   for (let i = 0; i < n; i++) {
     out.push(
-      encoding === 'cppn' ? createSeedCppn(rng, 0) : createSeedDirectGraph(rng, 0),
+      encoding === 'cppn' ? createSeedCppn(rng, 0) : createSeedDirectGraph(rng, 0, variant),
     );
   }
   return out;
@@ -150,7 +152,7 @@ export async function runEvolution(config: RunConfig): Promise<{
   const task = getTask(config.taskId);
   const ops = resolveStrategies(config);
 
-  let genotypes = seedPopulation(config.encoding, config.populationSize, rng);
+  let genotypes = seedPopulation(config.encoding, config.populationSize, rng, config.taskId);
   const history: FitnessResult[][] = [];
   let population: ScoredGenotype[] = [];
 

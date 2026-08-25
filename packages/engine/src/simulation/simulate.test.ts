@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createSeedDirectGraph } from '../encodings/directGraph.js';
+import { createSeedDirectGraph, createSeedSwimmer } from '../encodings/directGraph.js';
 import { evaluateGenotype, initRapier } from '../simulation/simulate.js';
 import { createRng } from '../util/rng.js';
 
@@ -34,9 +34,17 @@ describe('rapier simulation', () => {
 
   it('evaluates the swim task without exploding', async () => {
     await initRapier();
-    const g = createSeedDirectGraph(createRng(9));
+    const g = createSeedSwimmer(createRng(9));
     const result = await evaluateGenotype(g, 'swim', { maxSteps: 90 });
     expect(Number.isFinite(result.scalarFitness)).toBe(true);
     expect(result.raw?.distance).toBeTypeOf('number');
+  }, 30_000);
+
+  it('lets a finned seed produce net swim displacement', async () => {
+    await initRapier();
+    const g = createSeedSwimmer(createRng(3));
+    const result = await evaluateGenotype(g, 'swim', { maxSteps: 360 });
+    expect(result.raw?.distance ?? 0).toBeGreaterThan(0.4);
+    expect(result.raw?.height ?? 0).toBeGreaterThan(0.2);
   }, 30_000);
 });

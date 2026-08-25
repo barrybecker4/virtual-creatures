@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createSeedDirectGraph, asDirectGraph } from '../encodings/directGraph.js';
+import { createSeedDirectGraph, asDirectGraph, createSeedSwimmer } from '../encodings/directGraph.js';
 import { createSeedCppn, evaluateCppn } from '../encodings/cppn.js';
 import { decode } from '../encodings/decode.js';
 import { RandomMutation } from '../operators/randomMutation.js';
@@ -33,6 +33,14 @@ describe('direct-graph encoding', () => {
     const ph = decode(g);
     expect(ph.bodyPlan.parts.length).toBeGreaterThan(0);
     expect(ph.controller.joints.length).toBe(ph.bodyPlan.parts.length);
+  });
+
+  it('swim seed has a tail paddle and two fins', () => {
+    const data = asDirectGraph(createSeedSwimmer(createRng(4)));
+    const nodes = Object.values(data.nodes);
+    expect(nodes.length).toBe(4);
+    const thin = nodes.filter((n) => Math.min(...n.dimensions) <= 0.08);
+    expect(thin.length).toBeGreaterThanOrEqual(3);
   });
 
   it('places hinges at limb attachments, not part centers', () => {

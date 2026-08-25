@@ -40,8 +40,69 @@ function makeNode(
   };
 }
 
+function paddleNeurons(rng: () => number, phase: number, frequency: number): NeuronSpec[] {
+  return [
+    {
+      kind: 'oscillator',
+      frequency,
+      phase,
+      amplitude: 0.7 + rng() * 0.2,
+    },
+    { kind: 'motor', weight: 0.9 + rng() * 0.2 },
+  ];
+}
+
+/** Horizontal torso, vertical tail paddle, and two side fins — a drag-based swimmer. */
+export function createSeedSwimmer(rng: () => number, generation = 0): Genotype {
+  const torsoId = createId(rng);
+  const tailId = createId(rng);
+  const finLId = createId(rng);
+  const finRId = createId(rng);
+
+  const torso = makeNode(torsoId, 'box', [0.72, 0.16, 0.22], 'fixed', defaultNeurons(rng));
+  const tail = makeNode(tailId, 'box', [0.28, 0.36, 0.08], 'hinge', paddleNeurons(rng, 0, 0.9 + rng() * 0.2));
+  tail.joint.axis = [0, 1, 0];
+  tail.joint.limits = [-1.0, 1.0];
+
+  const finL = makeNode(finLId, 'box', [0.32, 0.05, 0.18], 'hinge', paddleNeurons(rng, 0, 0.75 + rng() * 0.2));
+  finL.joint.axis = [1, 0, 0];
+  finL.joint.limits = [-0.7, 0.7];
+
+  const finR = makeNode(finRId, 'box', [0.32, 0.05, 0.18], 'hinge', paddleNeurons(rng, Math.PI, 0.75 + rng() * 0.2));
+  finR.joint.axis = [1, 0, 0];
+  finR.joint.limits = [-0.7, 0.7];
+
+  const nodes: Record<string, BodyNode> = {
+    [torsoId]: torso,
+    [tailId]: tail,
+    [finLId]: finL,
+    [finRId]: finR,
+  };
+
+  torso.children.push({
+    childNodeId: tailId,
+    transform: { position: [-0.4, 0, 0], rotation: [...IDENTITY_ROT] },
+  });
+  torso.children.push({
+    childNodeId: finLId,
+    transform: { position: [0.05, 0, 0.14], rotation: [...IDENTITY_ROT] },
+  });
+  torso.children.push({
+    childNodeId: finRId,
+    transform: { position: [0.05, 0, -0.14], rotation: [...IDENTITY_ROT] },
+  });
+
+  return {
+    id: createId(rng),
+    encoding: 'direct-graph',
+    data: { rootId: torsoId, nodes },
+    parentIds: [],
+    generation,
+  };
+}
+
 /** Minimal biped-ish seed creature for walk tasks. */
-export function createSeedDirectGraph(rng: () => number, generation = 0): Genotype {
+export function createSeedWalker(rng: () => number, generation = 0): Genotype {
   const torsoId = createId(rng);
   const legLId = createId(rng);
   const legRId = createId(rng);
@@ -87,6 +148,14 @@ export function createSeedDirectGraph(rng: () => number, generation = 0): Genoty
     parentIds: [],
     generation,
   };
+}
+
+export function createSeedDirectGraph(
+  rng: () => number,
+  generation = 0,
+  variant: 'walker' | 'swimmer' = 'walker',
+): Genotype {
+  return variant === 'swimmer' ? createSeedSwimmer(rng, generation) : createSeedWalker(rng, generation);
 }
 
 export function asDirectGraph(g: Genotype): DirectGraphData {

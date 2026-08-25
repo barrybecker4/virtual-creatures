@@ -80,11 +80,15 @@ export const swimTask: TaskDefinition = {
     const dz = state.rootPosition[2] - state.initialRootPosition[2];
     const horizontal = Math.sqrt(dx * dx + dz * dz);
     const y = state.rootPosition[1];
-    // Prefer mid-water; penalize leaping out or sinking to the floor
     const depthErr = Math.abs(y - 1.0);
     const dryPenalty = y > SWIM_SURFACE_Y ? (y - SWIM_SURFACE_Y) * 2 : 0;
-    const sinkPenalty = y < 0.15 ? 1.5 : 0;
-    const fitness = Math.max(0, horizontal - depthErr * 0.25 - dryPenalty - sinkPenalty);
+    const sinkPenalty = y < 0.2 ? 2 : 0;
+    // Prefer actual translation over thrashing in place
+    const efficiency = horizontal / (state.pathLength + 0.35);
+    const fitness = Math.max(
+      0,
+      horizontal * (0.55 + 0.45 * Math.min(1, efficiency)) - depthErr * 0.2 - dryPenalty - sinkPenalty,
+    );
     return {
       scalarFitness: fitness,
       behaviorDescriptor: [horizontal, y],
@@ -134,6 +138,25 @@ export function motorCommand(
     }
   }
   return Math.tanh(osc * motorW);
+}
+
+/** Time derivative of the oscillator command, for hinge motor feed-forward. */
+export function motorVelocity(
+  neurons: Phenotype['controller']['joints'][0]['neurons'],
+  t: number,
+): number {
+  let vel = 0;
+  let motorW = 1;
+  for (const n of neurons) {
+    if (n.kind === 'oscillator') {
+      const freq = Math.min(1.6, Math.max(0.15, n.frequency ?? 0.7));
+      const amp = Math.min(1, Math.max(0.05, n.amplitude ?? 0.6));
+      vel += amp * 2 * Math.PI * freq * Math.cos(2 * Math.PI * freq * t + (n.phase ?? 0));
+    } else if (n.kind === 'motor') {
+      motorW = n.weight ?? 1;
+    }
+  }
+  return vel * motorW;
 }
 
 export type { SimulationFrame };

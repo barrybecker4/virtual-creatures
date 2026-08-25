@@ -12,8 +12,6 @@
   let scene: THREE.Scene;
   let camera: THREE.PerspectiveCamera;
   let controls: OrbitControls;
-  let ground: THREE.Mesh;
-  let grid: THREE.GridHelper;
   let partMeshes = new Map<string, THREE.Mesh>();
   let frameIndex = 0;
   let playbackTime = 0;
@@ -87,16 +85,6 @@
 
     const c = centroidOf(frame);
     followTarget.copy(c);
-
-    // Slide ground/grid under the creature so it doesn't run off the world visual
-    if (ground) {
-      ground.position.x = c.x;
-      ground.position.z = c.z;
-    }
-    if (grid) {
-      grid.position.x = c.x;
-      grid.position.z = c.z;
-    }
 
     if (follow && controls && !userOrbiting) {
       const prev = controls.target.clone();
@@ -193,15 +181,15 @@
     dir.castShadow = true;
     scene.add(dir);
 
-    ground = new THREE.Mesh(
-      new THREE.CircleGeometry(24, 64),
+    const ground = new THREE.Mesh(
+      new THREE.CircleGeometry(80, 64),
       new THREE.MeshStandardMaterial({ color: 0x1a2a22, roughness: 0.95 }),
     );
     ground.rotation.x = -Math.PI / 2;
     ground.receiveShadow = true;
     scene.add(ground);
 
-    grid = new THREE.GridHelper(32, 48, 0x2f4a3a, 0x1e3328);
+    const grid = new THREE.GridHelper(80, 80, 0x3a5c4a, 0x1e3328);
     grid.position.y = 0.01;
     scene.add(grid);
 
