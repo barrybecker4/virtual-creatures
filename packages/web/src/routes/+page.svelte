@@ -13,11 +13,46 @@
     bestReplay,
     statusMessage,
     type ScoredGenotype,
+    type RunSetup,
   } from '$lib/stores';
   import type { WorkerIn, WorkerOut } from '$lib/evolution.worker';
+  import type { PlaybackIn, PlaybackOut } from '$lib/playback.worker';
 
   let worker: Worker | null = null;
+  let playbackWorker: Worker | null = null;
   let runSeq = 0;
+  let playbackReq = 0;
+  let lastTaskId: RunSetup['taskId'] = $setup.taskId;
+
+  function ensurePlaybackWorker() {
+    if (playbackWorker) return playbackWorker;
+    playbackWorker = new Worker(new URL('$lib/playback.worker.ts', import.meta.url), {
+      type: 'module',
+    });
+    playbackWorker.onmessage = (ev: MessageEvent<PlaybackOut>) => {
+      const msg = ev.data;
+      if (msg.requestId !== playbackReq) return;
+      if (msg.type === 'error') {
+        statusMessage.set(`Playback failed: ${msg.message}`);
+        return;
+      }
+      bestReplay.set(msg.frames);
+      statusMessage.set(`Playing ${msg.genotypeId.slice(0, 8)}`);
+      population.update((pop) =>
+        pop.map((p) =>
+          p.genotype.id === msg.genotypeId
+            ? { ...p, fitness: { ...p.fitness, replay: msg.frames } }
+            : p,
+        ),
+      );
+      selected.update((s) =>
+        s && s.genotype.id === msg.genotypeId
+          ? { ...s, fitness: { ...s.fitness, replay: msg.frames } }
+          : s,
+      );
+    };
+    return playbackWorker;
+  }
 
   function bindWorker(w: Worker, seq: number) {
     w.onmessage = (ev: MessageEvent<WorkerOut>) => {
@@ -101,6 +136,7 @@
     });
     bindWorker(worker, seq);
 
+    lastTaskId = cfg.taskId;
     const msg: WorkerIn = {
       type: 'start',
       config: {
@@ -127,6 +163,20 @@
 
   function selectCreature(c: ScoredGenotype) {
     selected.set(c);
+    if (c.fitness.replay && c.fitness.replay.length > 0) {
+      bestReplay.set(c.fitness.replay);
+      return;
+    }
+    statusMessage.set(`Simulating ${c.genotype.id.slice(0, 8)}…`);
+    const req = ++playbackReq;
+    const pw = ensurePlaybackWorker();
+    const msg: PlaybackIn = {
+      type: 'simulate',
+      requestId: req,
+      taskId: lastTaskId,
+      genotype: c.genotype,
+    };
+    pw.postMessage(msg);
   }
 
   async function favoriteSelected() {
@@ -152,7 +202,13 @@
   onDestroy(() => {
     worker?.terminate();
     worker = null;
+    playbackWorker?.terminate();
+    playbackWorker = null;
   });
+
+  $: rankedPopulation = [...$population].sort(
+    (a, b) => b.fitness.scalarFitness - a.fitness.scalarFitness,
+  );
 </script>
 
 <section class="hero-block">
@@ -248,17 +304,21 @@
       <CreatureViewer frames={$bestReplay} />
     </div>
 
-    <div class="pop-grid">
-      {#each $population as c (c.genotype.id)}
-        <button
-          class="critter"
-          class:active={$selected?.genotype.id === c.genotype.id}
-          onclick={() => selectCreature(c)}
-        >
-          <span class="fit">{c.fitness.scalarFitness.toFixed(3)}</span>
-          <span class="id">{c.genotype.id.slice(0, 8)}</span>
-        </button>
-      {/each}
+    <div class="pop-grid-wrap">
+      <h3 class="pop-label">This generation, best first — click a creature to inspect and play it</h3>
+      <div class="pop-grid">
+        {#each rankedPopulation as c (c.genotype.id)}
+          <button
+            class="critter"
+            class:active={$selected?.genotype.id === c.genotype.id}
+            onclick={() => selectCreature(c)}
+            title="Play this creature"
+          >
+            <span class="fit">{c.fitness.scalarFitness.toFixed(3)}</span>
+            <span class="id">{c.genotype.id.slice(0, 8)}</span>
+          </button>
+        {/each}
+      </div>
     </div>
   </section>
 
@@ -365,6 +425,14 @@
   .viewer-wrap {
     height: min(42vh, 380px);
     margin: 0.75rem 0;
+  }
+  .pop-label {
+    margin: 0.15rem 0 0.45rem;
+    text-transform: none;
+    letter-spacing: 0;
+    font-size: 0.78rem;
+    font-weight: 500;
+    color: var(--muted);
   }
   .pop-grid {
     display: grid;
