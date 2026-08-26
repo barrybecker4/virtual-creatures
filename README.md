@@ -69,6 +69,8 @@ Everything variational is a pluggable strategy:
 
 The UI strategy dropdowns map 1:1 onto these. Check **Interactive** to pause after each generation, rate creatures 0–5 stars, and blend those ratings with auto fitness before breeding. Use the **Elite seed** slider to draw a fraction of gen-0 from the persisted elites pool (auto-filled with each run’s best). Physics runs client-side (or Node CLI) via `@dimforge/rapier3d-compat`; Cloudflare orchestrates persistence and LLM proxying only.
 
+**Direct-graph fast path:** generational GA keeps top elites **unchanged** (true elitism), injects only ~5% seed-bank immigrants, and schedules mutations from structure early (add / 2-segment / mirror limbs) toward joint+neuron tuning once fitness is decent — so articulated walkers are less likely to be amputated or overwritten.
+
 ## Phase coverage
 
 | Phase | Status |

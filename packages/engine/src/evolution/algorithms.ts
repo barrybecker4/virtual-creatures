@@ -1,5 +1,4 @@
 import type {
-  CppnData,
   CrossoverStrategy,
   EvolutionAlgorithm,
   EvolutionContext,
@@ -9,8 +8,8 @@ import type {
   SelectionStrategy,
 } from '../types.js';
 import type { BehaviorSpace, BehaviorAxis } from '../simulation/tasks.js';
-import { createImmigrantSeed, asDirectGraph, listNodeIds } from '../encodings/directGraph.js';
-import { clamp, pick, uuid } from '../util/rng.js';
+import { createImmigrantSeed } from '../encodings/directGraph.js';
+import { uuid } from '../util/rng.js';
 
 export interface ArchiveCellSnapshot {
   x: number;
@@ -35,57 +34,14 @@ const DEFAULT_SPACE: BehaviorSpace = {
   ],
 };
 
-/** Tiny perturbation so elites do not freeze the best-fitness chart. */
-function lightEliteMutate(genotype: Genotype, ctx: EvolutionContext): Genotype {
-  if (genotype.encoding !== 'direct-graph') {
-    const clone = structuredClone(genotype);
-    if (clone.encoding === 'cppn') {
-      // Previously a rename-only clone — jitter one weight so elites drift too
-      const data = clone.data as CppnData;
-      if (data.connections.length > 0) {
-        const c = pick(data.connections, ctx.rng);
-        c.weight = clamp(c.weight + (ctx.rng() * 2 - 1) * 0.1, -3, 3);
-      }
-    }
-    return {
-      ...clone,
-      id: uuid(ctx.rng),
-      generation: ctx.generation + 1,
-      parentIds: [genotype.id],
-      metadata: { ...genotype.metadata, eliteMutated: true },
-    };
-  }
-  const data = structuredClone(asDirectGraph(genotype));
-  const ids = listNodeIds(data);
-  if (ids.length) {
-    const id = pick(ids, ctx.rng);
-    const node = data.nodes[id]!;
-    if (ctx.rng() < 0.5) {
-      node.dimensions = [
-        clamp(node.dimensions[0] + (ctx.rng() * 2 - 1) * 0.03, 0.05, 1.2),
-        clamp(node.dimensions[1] + (ctx.rng() * 2 - 1) * 0.03, 0.05, 1.5),
-        clamp(node.dimensions[2] + (ctx.rng() * 2 - 1) * 0.03, 0.05, 1.2),
-      ];
-    }
-    for (const n of node.neurons) {
-      if (n.frequency !== undefined) {
-        n.frequency = clamp(n.frequency + (ctx.rng() * 2 - 1) * 0.05, 0.2, 1.6);
-      }
-      if (n.amplitude !== undefined) {
-        n.amplitude = clamp(n.amplitude + (ctx.rng() * 2 - 1) * 0.05, 0.05, 1.5);
-      }
-      if (n.dutyCycle !== undefined) {
-        n.dutyCycle = clamp(n.dutyCycle + (ctx.rng() * 2 - 1) * 0.04, 0.15, 1);
-      }
-    }
-  }
+/** Carry an elite forward unchanged (new id only) so best fitness cannot regress. */
+function preserveElite(genotype: Genotype, ctx: EvolutionContext): Genotype {
   return {
+    ...structuredClone(genotype),
     id: uuid(ctx.rng),
-    encoding: 'direct-graph',
-    data,
-    parentIds: [genotype.id],
     generation: ctx.generation + 1,
-    metadata: { ...genotype.metadata, eliteMutated: true },
+    parentIds: [genotype.id],
+    metadata: { ...genotype.metadata, elitePreserved: true },
   };
 }
 
@@ -93,7 +49,8 @@ export class SimpleGenerationalGA implements EvolutionAlgorithm {
   constructor(
     private readonly crossoverRate = 0.6,
     private readonly eliteCount = 2,
-    private readonly immigrantFraction = 0.15,
+    /** Mild immigrant injection from the task seed bank (default ~5%). */
+    private readonly immigrantFraction = 0.05,
   ) {}
 
   async runGeneration(
@@ -109,16 +66,17 @@ export class SimpleGenerationalGA implements EvolutionAlgorithm {
     const sorted = [...population].sort(
       (a, b) => b.fitness.scalarFitness - a.fitness.scalarFitness,
     );
+    // Allow zero immigrants at small pops / low fraction (no forced slot)
     const immigrantCount = Math.min(
-      Math.max(0, n - 1),
-      Math.max(1, Math.floor(n * this.immigrantFraction)),
+      Math.max(0, n - this.eliteCount),
+      Math.floor(n * this.immigrantFraction),
     );
     const next: Genotype[] = [];
 
-    // Elitism with light mutation so the chart can still move
+    // True elitism: copy top individuals verbatim so peak fitness is preserved
     const eliteSlots = Math.min(this.eliteCount, Math.max(0, n - immigrantCount));
     for (let i = 0; i < eliteSlots; i++) {
-      next.push(lightEliteMutate(sorted[i]!.genotype, ctx));
+      next.push(preserveElite(sorted[i]!.genotype, ctx));
     }
 
     const parents = ops.selection.select(population, n * 2, ctx);

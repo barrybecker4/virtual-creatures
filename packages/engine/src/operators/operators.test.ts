@@ -18,6 +18,7 @@ function ctx(seed = 1, generation = 0): EvolutionContext {
     generation,
     populationHistory: [],
     taskDescription: 'walk',
+    taskId: 'walk',
     rng: createRng(seed),
   };
 }
@@ -82,6 +83,40 @@ describe('operators', () => {
     const child = await mut.mutate(g, ctx(9));
     expect(child.id).not.toBe(g.id);
     expect(child.parentIds).toContain(g.id);
+  });
+
+  it('can grow multi-segment legs and mirrored limbs early on', async () => {
+    const mut = new RandomMutation();
+    const ops = new Set<number>();
+    let grewByTwo = false;
+    let mirrored = false;
+    for (let i = 0; i < 80; i++) {
+      const g = createSeedDirectGraph(createRng(100 + i));
+      const before = Object.keys(asDirectGraph(g).nodes).length;
+      const child = await mut.mutate(g, ctx(200 + i, 0));
+      const op = child.metadata?.mutationOp;
+      if (typeof op === 'number') ops.add(op);
+      const after = Object.keys(asDirectGraph(child).nodes).length;
+      if (op === 5 && after === before + 2) grewByTwo = true;
+      if (op === 6 && after > before) mirrored = true;
+    }
+    expect(ops.has(5) || grewByTwo).toBe(true);
+    expect(ops.has(6) || mirrored).toBe(true);
+  });
+
+  it('shifts away from remove-subtree once lineage is fit', async () => {
+    const mut = new RandomMutation();
+    const g = createSeedDirectGraph(createRng(3));
+    const richCtx: EvolutionContext = {
+      ...ctx(11, 12),
+      populationHistory: [[{ genotypeId: g.id, scalarFitness: 2.0 }]],
+    };
+    const removeHits: boolean[] = [];
+    for (let i = 0; i < 40; i++) {
+      const child = await mut.mutate(g, { ...richCtx, rng: createRng(50 + i) });
+      removeHits.push(child.metadata?.mutationOp === 4);
+    }
+    expect(removeHits.filter(Boolean).length).toBe(0);
   });
 
   it('subtree crossover produces a child with two parents', async () => {

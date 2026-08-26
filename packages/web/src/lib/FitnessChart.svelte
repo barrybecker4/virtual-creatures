@@ -8,9 +8,18 @@
   $: plotW = W - pad.left - pad.right;
   $: plotH = H - pad.top - pad.bottom;
 
+  $: bestSoFar = (() => {
+    let peak = 0;
+    return history.map((h) => {
+      peak = Math.max(peak, h.bestFitness);
+      return peak;
+    });
+  })();
+
   $: maxY = Math.max(
     0.001,
     ...history.map((h) => Math.max(h.bestFitness, h.meanFitness)),
+    ...bestSoFar,
   );
   $: minGen = history[0]?.generation ?? 0;
   $: maxGen = history[history.length - 1]?.generation ?? 0;
@@ -26,6 +35,9 @@
 
   $: bestPath = history
     .map((p, i) => `${i === 0 ? 'M' : 'L'}${xAt(i).toFixed(1)},${yAt(p.bestFitness).toFixed(1)}`)
+    .join(' ');
+  $: bestSoFarPath = bestSoFar
+    .map((v, i) => `${i === 0 ? 'M' : 'L'}${xAt(i).toFixed(1)},${yAt(v).toFixed(1)}`)
     .join(' ');
   $: meanPath = history
     .map((p, i) => `${i === 0 ? 'M' : 'L'}${xAt(i).toFixed(1)},${yAt(p.meanFitness).toFixed(1)}`)
@@ -61,7 +73,7 @@
     viewBox="0 0 {W} {H}"
     class="chart"
     role="img"
-    aria-label="Best and mean population fitness by generation"
+    aria-label="Best, best-so-far, and mean population fitness by generation"
   >
     <!-- axes -->
     <line
@@ -113,14 +125,31 @@
 
     <!-- legend -->
     <g transform="translate({pad.left}, 10)">
-      <line x1="0" y1="0" x2="16" y2="0" stroke="#3dcf8e" stroke-width="2.2" />
-      <text x="20" y="3" class="legend">Best</text>
-      <line x1="58" y1="0" x2="74" y2="0" stroke="rgba(138,163,148,0.85)" stroke-width="1.5" />
-      <text x="78" y="3" class="legend">Mean</text>
+      <line x1="0" y1="0" x2="14" y2="0" stroke="#3dcf8e" stroke-width="2.2" />
+      <text x="18" y="3" class="legend">Best</text>
+      <line
+        x1="52"
+        y1="0"
+        x2="66"
+        y2="0"
+        stroke="#e8c547"
+        stroke-width="1.6"
+        stroke-dasharray="3 2"
+      />
+      <text x="70" y="3" class="legend">Best so far</text>
+      <line x1="148" y1="0" x2="162" y2="0" stroke="rgba(138,163,148,0.85)" stroke-width="1.5" />
+      <text x="166" y="3" class="legend">Mean</text>
     </g>
 
     {#if history.length}
       <path d={meanPath} fill="none" stroke="rgba(138,163,148,0.85)" stroke-width="1.5" />
+      <path
+        d={bestSoFarPath}
+        fill="none"
+        stroke="#e8c547"
+        stroke-width="1.6"
+        stroke-dasharray="3 2"
+      />
       <path d={bestPath} fill="none" stroke="#3dcf8e" stroke-width="2.2" />
     {:else}
       <text x={pad.left + 8} y={pad.top + plotH / 2} class="empty">No generations yet</text>

@@ -5,8 +5,27 @@ import {
   listNodeIds,
 } from '../encodings/directGraph.js';
 import { asCppn, nextInnovation } from '../encodings/cppn.js';
-import type { BodyNode, EvolutionContext, Genotype, MutationStrategy } from '../types.js';
+import type {
+  BodyEdge,
+  BodyNode,
+  DirectGraphData,
+  EvolutionContext,
+  Genotype,
+  MutationStrategy,
+  NeuronSpec,
+} from '../types.js';
 import { clamp, pick, uuid } from '../util/rng.js';
+
+/** Mutation ops for direct-graph. */
+export const MUTATION_OPS = {
+  resize: 0,
+  joint: 1,
+  neuron: 2,
+  addLimb: 3,
+  removeSubtree: 4,
+  addTwoSegmentLeg: 5,
+  mirrorLimb: 6,
+} as const;
 
 function perturb(v: number, scale: number, rng: () => number): number {
   return v + (rng() * 2 - 1) * scale;
@@ -17,7 +36,6 @@ function mutationScale(generation: number): number {
   return Math.max(0.35, 1 - generation / 40);
 }
 
-/** Ops: 0 resize, 1 joint tweak, 2 neuron tweak, 3 add limb, 4 remove subtree. */
 function pickApplicableOp(
   weighted: Array<{ op: number; weight: number }>,
   rng: () => number,
@@ -31,37 +49,323 @@ function pickApplicableOp(
   return weighted[weighted.length - 1]!.op;
 }
 
+/** Best fitness among this genotype / its parents in the latest evaluated generation. */
+function lineageFitnessHint(genotype: Genotype, ctx: EvolutionContext): number {
+  const latest = ctx.populationHistory[ctx.populationHistory.length - 1] ?? [];
+  let best = 0;
+  const ids = new Set([genotype.id, ...genotype.parentIds]);
+  for (const f of latest) {
+    if (ids.has(f.genotypeId)) best = Math.max(best, f.scalarFitness);
+  }
+  return best;
+}
+
+function fitnessProtectThreshold(taskId: string | undefined): number {
+  switch (taskId) {
+    case 'swim':
+      return 4;
+    case 'jump':
+      return 0.4;
+    case 'reach':
+      return 3;
+    default:
+      return 0.35;
+  }
+}
+
+/** Generations after which we shift weight from structure → control. */
+const STRUCTURE_GENS = 6;
+
+function buildOpWeights(opts: {
+  walkBias: boolean;
+  canAdd: boolean;
+  canAddTwo: boolean;
+  canMirror: boolean;
+  canRemove: boolean;
+  hasAttached: boolean;
+  hasNeurons: boolean;
+  structurePhase: boolean;
+  protectMorphology: boolean;
+}): Array<{ op: number; weight: number }> {
+  const { walkBias, structurePhase, protectMorphology } = opts;
+  const weighted: Array<{ op: number; weight: number }> = [];
+
+  if (structurePhase && !protectMorphology) {
+    // Early / low fitness: grow and articulate body plans
+    weighted.push({ op: MUTATION_OPS.resize, weight: walkBias ? 0.1 : 0.15 });
+    if (opts.hasAttached) weighted.push({ op: MUTATION_OPS.joint, weight: walkBias ? 0.14 : 0.18 });
+    if (opts.hasNeurons) weighted.push({ op: MUTATION_OPS.neuron, weight: walkBias ? 0.14 : 0.18 });
+    if (opts.canAdd) weighted.push({ op: MUTATION_OPS.addLimb, weight: walkBias ? 0.2 : 0.16 });
+    if (opts.canAddTwo)
+      weighted.push({ op: MUTATION_OPS.addTwoSegmentLeg, weight: walkBias ? 0.18 : 0.12 });
+    if (opts.canMirror) weighted.push({ op: MUTATION_OPS.mirrorLimb, weight: walkBias ? 0.14 : 0.1 });
+    if (opts.canRemove)
+      weighted.push({ op: MUTATION_OPS.removeSubtree, weight: walkBias ? 0.08 : 0.12 });
+  } else {
+    // Later / decent fitness: tune joints & oscillators; rarely amputate
+    weighted.push({ op: MUTATION_OPS.resize, weight: 0.1 });
+    if (opts.hasAttached) weighted.push({ op: MUTATION_OPS.joint, weight: walkBias ? 0.28 : 0.25 });
+    if (opts.hasNeurons) weighted.push({ op: MUTATION_OPS.neuron, weight: walkBias ? 0.36 : 0.3 });
+    if (opts.canAdd) weighted.push({ op: MUTATION_OPS.addLimb, weight: walkBias ? 0.08 : 0.1 });
+    if (opts.canAddTwo)
+      weighted.push({ op: MUTATION_OPS.addTwoSegmentLeg, weight: walkBias ? 0.08 : 0.08 });
+    if (opts.canMirror) weighted.push({ op: MUTATION_OPS.mirrorLimb, weight: walkBias ? 0.08 : 0.08 });
+    if (opts.canRemove && !protectMorphology) {
+      weighted.push({ op: MUTATION_OPS.removeSubtree, weight: walkBias ? 0.03 : 0.08 });
+    }
+  }
+
+  return weighted.length > 0 ? weighted : [{ op: MUTATION_OPS.resize, weight: 1 }];
+}
+
+function limbNeurons(
+  rng: () => number,
+  walkBias: boolean,
+  phase: number,
+): NeuronSpec[] {
+  return [
+    {
+      kind: 'oscillator',
+      frequency: 0.45 + rng() * 0.55,
+      phase,
+      amplitude: 0.55 + rng() * 0.35,
+      dutyCycle: walkBias ? 0.4 + rng() * 0.25 : 0.4 + rng() * 0.45,
+    },
+    { kind: 'motor', weight: 0.65 + rng() * 0.35 },
+  ];
+}
+
+function attachOffset(
+  parent: BodyNode,
+  walkBias: boolean,
+  rng: () => number,
+  yaw = rng() * Math.PI * 2,
+): [number, number, number] {
+  const parentHalf =
+    Math.max(parent.dimensions[0], parent.dimensions[1], parent.dimensions[2]) * 0.5;
+  const radial = parentHalf * (0.85 + rng() * 0.35);
+  if (walkBias) {
+    return [
+      Math.cos(yaw) * radial,
+      -parent.dimensions[1] * (0.35 + rng() * 0.35),
+      Math.sin(yaw) * radial * 0.85,
+    ];
+  }
+  return [(rng() * 2 - 1) * 0.25, -0.2 - rng() * 0.2, (rng() * 2 - 1) * 0.1];
+}
+
+function walkSwingAxis(rng: () => number): [number, number, number] {
+  const axes: Array<[number, number, number]> = [
+    [1, 0, 0],
+    [0, 0, 1],
+    [1, 0, 0],
+    [0, 0, 1],
+  ];
+  return pick(axes, rng);
+}
+
+function addSingleLimb(data: DirectGraphData, ctx: EvolutionContext, walkBias: boolean): void {
+  const ids = listNodeIds(data);
+  const parentId = pick(ids, ctx.rng);
+  const parent = data.nodes[parentId]!;
+  const childId = uuid(ctx.rng);
+  const child: BodyNode = {
+    id: childId,
+    shape: ctx.rng() < 0.5 ? 'box' : 'capsule',
+    dimensions: [0.1 + ctx.rng() * 0.2, 0.2 + ctx.rng() * 0.35, 0.1 + ctx.rng() * 0.2],
+    joint: {
+      type: 'hinge',
+      limits: [-1.0, 1.0],
+      axis: walkBias
+        ? walkSwingAxis(ctx.rng)
+        : pick(
+            [
+              [1, 0, 0],
+              [0, 0, 1],
+              [0, 1, 0],
+            ],
+            ctx.rng,
+          ),
+    },
+    children: [],
+    neurons: limbNeurons(ctx.rng, walkBias, ctx.rng() * Math.PI * 2),
+  };
+  data.nodes[childId] = child;
+  parent.children.push({
+    childNodeId: childId,
+    transform: {
+      position: attachOffset(parent, walkBias, ctx.rng),
+      rotation: [0, 0, 0, 1],
+    },
+  });
+}
+
+/** Thigh + shin chain — multi-joint appendage in one mutation. */
+function addTwoSegmentLeg(data: DirectGraphData, ctx: EvolutionContext, walkBias: boolean): void {
+  const ids = listNodeIds(data);
+  // Prefer attaching to root for stable stance legs
+  const parentId = ctx.rng() < 0.7 ? data.rootId : pick(ids, ctx.rng);
+  const parent = data.nodes[parentId]!;
+  const thighId = uuid(ctx.rng);
+  const shinId = uuid(ctx.rng);
+  const axis = walkBias
+    ? walkSwingAxis(ctx.rng)
+    : pick(
+        [
+          [1, 0, 0],
+          [0, 0, 1],
+        ],
+        ctx.rng,
+      );
+  const phase = ctx.rng() * Math.PI * 2;
+  const thigh: BodyNode = {
+    id: thighId,
+    shape: 'capsule',
+    dimensions: [0.1 + ctx.rng() * 0.08, 0.22 + ctx.rng() * 0.18, 0.1 + ctx.rng() * 0.08],
+    joint: { type: 'hinge', limits: [-1.0, 1.0], axis },
+    children: [],
+    neurons: limbNeurons(ctx.rng, walkBias, phase),
+  };
+  const shin: BodyNode = {
+    id: shinId,
+    shape: 'capsule',
+    dimensions: [0.08 + ctx.rng() * 0.06, 0.2 + ctx.rng() * 0.16, 0.08 + ctx.rng() * 0.06],
+    joint: { type: 'hinge', limits: [-1.1, 0.4], axis },
+    children: [],
+    neurons: limbNeurons(ctx.rng, walkBias, phase + Math.PI * 0.35),
+  };
+  data.nodes[thighId] = thigh;
+  data.nodes[shinId] = shin;
+  parent.children.push({
+    childNodeId: thighId,
+    transform: {
+      position: attachOffset(parent, walkBias, ctx.rng),
+      rotation: [0, 0, 0, 1],
+    },
+  });
+  thigh.children.push({
+    childNodeId: shinId,
+    transform: {
+      position: [0, -thigh.dimensions[1] * 0.85, 0],
+      rotation: [0, 0, 0, 1],
+    },
+  });
+}
+
+function findParentEdge(
+  data: DirectGraphData,
+  childId: string,
+): { parentId: string; edge: BodyEdge } | null {
+  for (const [parentId, node] of Object.entries(data.nodes)) {
+    const edge = node.children.find((e) => e.childNodeId === childId);
+    if (edge) return { parentId, edge };
+  }
+  return null;
+}
+
+/** Mirror a limb subtree across the sagittal (XY) plane with antiphase oscillators. */
+function mirrorLimb(data: DirectGraphData, ctx: EvolutionContext): boolean {
+  const attached = listNodeIds(data).filter((id) => id !== data.rootId);
+  // Prefer direct children of the root (primary appendages)
+  const rootChildIds = data.nodes[data.rootId]!.children.map((e) => e.childNodeId);
+  const candidates = rootChildIds.length > 0 ? rootChildIds : attached;
+  if (candidates.length === 0) return false;
+
+  const sourceId = pick(candidates, ctx.rng);
+  const link = findParentEdge(data, sourceId);
+  if (!link) return false;
+
+  const subtree = collectSubtreeIds(data, sourceId);
+  const nodeCap = ctx.taskId !== 'swim' ? 28 : 16;
+  if (listNodeIds(data).length + subtree.size > nodeCap) return false;
+
+  const idMap = new Map<string, string>();
+  for (const oldId of subtree) idMap.set(oldId, uuid(ctx.rng));
+
+  for (const oldId of subtree) {
+    const src = data.nodes[oldId]!;
+    const newId = idMap.get(oldId)!;
+    const neurons = src.neurons.map((n) => {
+      const copy = { ...n };
+      if (copy.phase !== undefined) copy.phase = (copy.phase + Math.PI) % (Math.PI * 2);
+      return copy;
+    });
+    data.nodes[newId] = {
+      id: newId,
+      shape: src.shape,
+      dimensions: [...src.dimensions] as [number, number, number],
+      joint: {
+        type: src.joint.type,
+        limits: [...src.joint.limits] as [number, number],
+        axis: [...src.joint.axis] as [number, number, number],
+      },
+      children: src.children
+        .filter((e) => subtree.has(e.childNodeId))
+        .map((e) => ({
+          childNodeId: idMap.get(e.childNodeId)!,
+          transform: {
+            position: [...e.transform.position] as [number, number, number],
+            rotation: [...e.transform.rotation] as [number, number, number, number],
+          },
+          reflection: true,
+        })),
+      neurons,
+    };
+  }
+
+  const mirroredPos: [number, number, number] = [
+    link.edge.transform.position[0],
+    link.edge.transform.position[1],
+    -link.edge.transform.position[2],
+  ];
+  // If already near the midplane, push the mirror to the opposite side
+  if (Math.abs(mirroredPos[2]) < 0.04) {
+    mirroredPos[2] = mirroredPos[2] <= 0 ? -0.18 : 0.18;
+  }
+
+  data.nodes[link.parentId]!.children.push({
+    childNodeId: idMap.get(sourceId)!,
+    transform: {
+      position: mirroredPos,
+      rotation: [...link.edge.transform.rotation] as [number, number, number, number],
+    },
+    reflection: true,
+  });
+  return true;
+}
+
 function mutateDirectGraph(genotype: Genotype, ctx: EvolutionContext): Genotype {
   const data = cloneDirectGraphData(asDirectGraph(genotype));
   const ids = listNodeIds(data);
   const s = mutationScale(ctx.generation);
   const walkBias = ctx.taskId !== 'swim';
   const nodeCap = walkBias ? 28 : 16;
+  const lineageFit = lineageFitnessHint(genotype, ctx);
+  const protectMorphology = lineageFit >= fitnessProtectThreshold(ctx.taskId);
+  const structurePhase = ctx.generation < STRUCTURE_GENS && !protectMorphology;
 
-  // Joint/neuron tweaks on the root are phenotypic no-ops (the root has no
-  // parent joint and its neurons are never driven), so target attached nodes.
   const attachedIds = ids.filter((id) => id !== data.rootId);
   const neuronIds = attachedIds.filter((id) => data.nodes[id]!.neurons.length > 0);
-  // Removable: subtree must not loop back to the root and must leave ≥2 nodes
   const removableIds = attachedIds.filter((id) => {
     const subtree = collectSubtreeIds(data, id);
     return !subtree.has(data.rootId) && ids.length - subtree.size >= 2;
   });
 
-  // Only ops that can actually change the genome participate, so a mutation
-  // is never a silent clone (previously ~20% of swim mutations were no-ops).
-  const weighted: Array<{ op: number; weight: number }> = [
-    { op: 0, weight: walkBias ? 0.18 : 0.2 },
-  ];
-  if (attachedIds.length > 0) weighted.push({ op: 1, weight: walkBias ? 0.18 : 0.2 });
-  if (neuronIds.length > 0) weighted.push({ op: 2, weight: walkBias ? 0.19 : 0.2 });
-  // On land, bias toward adding limbs (any count) over tall-torso reshaping
-  if (ids.length < nodeCap) weighted.push({ op: 3, weight: walkBias ? 0.33 : 0.2 });
-  if (removableIds.length > 0) weighted.push({ op: 4, weight: walkBias ? 0.12 : 0.2 });
-  const op = pickApplicableOp(weighted, ctx.rng);
+  const room = nodeCap - ids.length;
+  const weighted = buildOpWeights({
+    walkBias,
+    canAdd: room >= 1,
+    canAddTwo: room >= 2,
+    canMirror: attachedIds.length > 0 && room >= 1,
+    canRemove: removableIds.length > 0,
+    hasAttached: attachedIds.length > 0,
+    hasNeurons: neuronIds.length > 0,
+    structurePhase,
+    protectMorphology,
+  });
+  let op = pickApplicableOp(weighted, ctx.rng);
 
-  if (op === 0) {
-    // Resize a random node
+  if (op === MUTATION_OPS.resize) {
     const id = pick(ids, ctx.rng);
     const node = data.nodes[id]!;
     node.dimensions = [
@@ -69,24 +373,13 @@ function mutateDirectGraph(genotype: Genotype, ctx: EvolutionContext): Genotype 
       clamp(perturb(node.dimensions[1], 0.08 * s, ctx.rng), 0.05, 1.5),
       clamp(perturb(node.dimensions[2], 0.08 * s, ctx.rng), 0.05, 1.2),
     ];
-  } else if (op === 1) {
-    // Tweak joint limits / axis
+  } else if (op === MUTATION_OPS.joint) {
     const id = pick(attachedIds, ctx.rng);
     const node = data.nodes[id]!;
     if (node.joint.type !== 'hinge') {
-      // Revive dead limbs: only hinges are actuated by the simulator
       node.joint.type = 'hinge';
       if (!node.neurons.some((n) => n.kind === 'oscillator')) {
-        node.neurons.push(
-          {
-            kind: 'oscillator',
-            frequency: 0.45 + ctx.rng() * 0.55,
-            phase: ctx.rng() * Math.PI * 2,
-            amplitude: 0.55 + ctx.rng() * 0.35,
-            dutyCycle: walkBias ? 0.4 + ctx.rng() * 0.25 : 0.4 + ctx.rng() * 0.45,
-          },
-          { kind: 'motor', weight: 0.65 + ctx.rng() * 0.35 },
-        );
+        node.neurons.push(...limbNeurons(ctx.rng, walkBias, ctx.rng() * Math.PI * 2));
       }
     }
     node.joint.limits = [
@@ -94,7 +387,6 @@ function mutateDirectGraph(genotype: Genotype, ctx: EvolutionContext): Genotype 
       clamp(perturb(node.joint.limits[1], 0.2 * s, ctx.rng), 0.45, 1.5),
     ];
     if (ctx.rng() < 0.3) {
-      // Prefer swing axes over yaw twist for limb propulsion
       const axes: Array<[number, number, number]> = walkBias
         ? [
             [1, 0, 0],
@@ -110,8 +402,7 @@ function mutateDirectGraph(genotype: Genotype, ctx: EvolutionContext): Genotype 
           ];
       node.joint.axis = pick(axes, ctx.rng);
     }
-  } else if (op === 2) {
-    // Tweak neuron params
+  } else if (op === MUTATION_OPS.neuron) {
     const id = pick(neuronIds, ctx.rng);
     const node = data.nodes[id]!;
     for (const n of node.neurons) {
@@ -123,7 +414,6 @@ function mutateDirectGraph(genotype: Genotype, ctx: EvolutionContext): Genotype 
       if (n.weight !== undefined) n.weight = clamp(perturb(n.weight, 0.15 * s, ctx.rng), 0.05, 2);
       if (n.dutyCycle !== undefined) {
         const next = clamp(perturb(n.dutyCycle, 0.12 * s, ctx.rng), 0.15, 1);
-        // Keep walk oscillators intermittent (gated steps) rather than always-on rolls
         n.dutyCycle = walkBias ? clamp(next, 0.25, 0.7) : next;
       } else if (n.kind === 'oscillator' && ctx.rng() < 0.35) {
         n.dutyCycle = walkBias
@@ -131,79 +421,28 @@ function mutateDirectGraph(genotype: Genotype, ctx: EvolutionContext): Genotype 
           : clamp(0.4 + ctx.rng() * 0.5, 0.15, 1);
       }
     }
-  } else if (op === 3) {
-    // Add a limb (higher node cap on land so many-legged morphs can evolve)
-    const parentId = pick(ids, ctx.rng);
-    const parent = data.nodes[parentId]!;
-    const childId = uuid(ctx.rng);
-    const walkAxes: Array<[number, number, number]> = [
-      [1, 0, 0],
-      [0, 0, 1],
-      [1, 0, 0],
-      [0, 0, 1],
-    ];
-    const child: BodyNode = {
-      id: childId,
-      shape: ctx.rng() < 0.5 ? 'box' : 'capsule',
-      dimensions: [0.1 + ctx.rng() * 0.2, 0.2 + ctx.rng() * 0.35, 0.1 + ctx.rng() * 0.2],
-      joint: {
-        type: 'hinge',
-        limits: [-1.0, 1.0],
-        axis: walkBias
-          ? pick(walkAxes, ctx.rng)
-          : pick(
-              [
-                [1, 0, 0],
-                [0, 0, 1],
-                [0, 1, 0],
-              ],
-              ctx.rng,
-            ),
-      },
-      children: [],
-      neurons: [
-        {
-          kind: 'oscillator',
-          frequency: 0.45 + ctx.rng() * 0.55,
-          phase: ctx.rng() * Math.PI * 2,
-          amplitude: 0.55 + ctx.rng() * 0.35,
-          dutyCycle: walkBias ? 0.4 + ctx.rng() * 0.25 : 0.4 + ctx.rng() * 0.45,
-        },
-        { kind: 'motor', weight: 0.65 + ctx.rng() * 0.35 },
-      ],
-    };
-    data.nodes[childId] = child;
-    // Attach outside the parent — radial offset on/near the surface, not nested inside
-    const parentHalf = Math.max(
-      parent.dimensions[0],
-      parent.dimensions[1],
-      parent.dimensions[2],
-    ) * 0.5;
-    const yaw = ctx.rng() * Math.PI * 2;
-    const radial = parentHalf * (0.85 + ctx.rng() * 0.35);
-    parent.children.push({
-      childNodeId: childId,
-      transform: {
-        position: walkBias
-          ? [
-              Math.cos(yaw) * radial,
-              -parent.dimensions[1] * (0.35 + ctx.rng() * 0.35),
-              Math.sin(yaw) * radial * 0.85,
-            ]
-          : [
-              (ctx.rng() * 2 - 1) * 0.25,
-              -0.2 - ctx.rng() * 0.2,
-              (ctx.rng() * 2 - 1) * 0.1,
-            ],
-        rotation: [0, 0, 0, 1],
-      },
-    });
-  } else if (op === 4) {
-    // Remove a non-root subtree (candidates pre-checked to keep the root
-    // and leave at least a torso + one limb)
+  } else if (op === MUTATION_OPS.addLimb) {
+    addSingleLimb(data, ctx, walkBias);
+  } else if (op === MUTATION_OPS.addTwoSegmentLeg) {
+    addTwoSegmentLeg(data, ctx, walkBias);
+  } else if (op === MUTATION_OPS.mirrorLimb) {
+    if (!mirrorLimb(data, ctx)) {
+      // Fallback if mirror couldn't apply
+      if (room >= 1) {
+        addSingleLimb(data, ctx, walkBias);
+        op = MUTATION_OPS.addLimb;
+      } else if (neuronIds.length > 0) {
+        op = MUTATION_OPS.neuron;
+        const id = pick(neuronIds, ctx.rng);
+        const node = data.nodes[id]!;
+        for (const n of node.neurons) {
+          if (n.phase !== undefined) n.phase = (n.phase + 0.2) % (Math.PI * 2);
+        }
+      }
+    }
+  } else if (op === MUTATION_OPS.removeSubtree) {
     const victim = pick(removableIds, ctx.rng);
     const subtree = collectSubtreeIds(data, victim);
-    // Detach edges pointing into subtree
     for (const node of Object.values(data.nodes)) {
       node.children = node.children.filter((e) => !subtree.has(e.childNodeId));
     }
@@ -224,7 +463,6 @@ function mutateCppn(genotype: Genotype, ctx: EvolutionContext): Genotype {
   const data = structuredClone(asCppn(genotype));
   const s = mutationScale(ctx.generation);
 
-  // Ops 0/1 need existing connections; only pick among applicable ops
   const ops: number[] = [2, 3];
   if (data.connections.length > 0) ops.push(0, 1);
   const op = pick(ops, ctx.rng);
@@ -270,7 +508,6 @@ function mutateCppn(genotype: Genotype, ctx: EvolutionContext): Genotype {
       innovation: nextInnovation(),
     });
   } else {
-    // Step resolution without saturating into a no-op at the bounds
     let delta = ctx.rng() < 0.5 ? -1 : 1;
     if (data.resolution + delta < 4 || data.resolution + delta > 10) delta = -delta;
     data.resolution = clamp(data.resolution + delta, 4, 10);

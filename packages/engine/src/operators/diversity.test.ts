@@ -96,15 +96,16 @@ describe('gated oscillators', () => {
 });
 
 describe('generational immigrants', () => {
-  it('injects immigrants marked in metadata', async () => {
+  it('injects immigrants marked in metadata when fraction warrants a slot', async () => {
     const rng = createRng(5);
-    const pop: ScoredGenotype[] = Array.from({ length: 8 }, (_, i) => {
+    const pop: ScoredGenotype[] = Array.from({ length: 20 }, (_, i) => {
       const g = createSeedWalker(createRng(10 + i));
       return {
         genotype: g,
         fitness: { genotypeId: g.id, scalarFitness: i },
       };
     });
+    // 0.15 × 20 → 3 immigrant slots (seed-bank morphs)
     const ga = new SimpleGenerationalGA(0.5, 2, 0.15);
     const next = await ga.runGeneration(
       pop,
@@ -115,24 +116,48 @@ describe('generational immigrants', () => {
       },
       ctx(5, 0),
     );
-    expect(next).toHaveLength(8);
+    expect(next).toHaveLength(20);
     const immigrants = next.filter((g) => g.metadata?.immigrant === true);
     expect(immigrants.length).toBeGreaterThanOrEqual(1);
     expect(createImmigrantSeed(rng, 'walk', 1).metadata?.immigrant).toBe(true);
   });
-});
 
-describe('offspring diversity', () => {
-  it('one generation bred from identical clones yields all-distinct genomes', async () => {
-    const base = createSeedWalker(createRng(3));
+  it('default immigrant fraction may inject zero at small population sizes', async () => {
     const pop: ScoredGenotype[] = Array.from({ length: 8 }, (_, i) => {
-      const g = { ...structuredClone(base), id: `clone-${i}` };
+      const g = createSeedWalker(createRng(10 + i));
       return {
         genotype: g,
-        fitness: { genotypeId: g.id, scalarFitness: 1, behaviorDescriptor: [1, 0.1] },
+        fitness: { genotypeId: g.id, scalarFitness: i },
       };
     });
-    const ga = new SimpleGenerationalGA();
+    const ga = new SimpleGenerationalGA(); // default 0.05 → floor(0.4)=0
+    const next = await ga.runGeneration(
+      pop,
+      {
+        mutation: new RandomMutation(),
+        crossover: new SubtreeCrossover(),
+        selection: new TournamentSelection(2),
+      },
+      ctx(5, 0),
+    );
+    expect(next).toHaveLength(8);
+    expect(next.filter((g) => g.metadata?.immigrant === true)).toHaveLength(0);
+  });
+});
+
+describe('true elitism', () => {
+  it('preserves top elite morphology unchanged', async () => {
+    const best = createSeedWalker(createRng(3));
+    const weak = createSeedCrawler(createRng(4));
+    const pop: ScoredGenotype[] = [
+      { genotype: best, fitness: { genotypeId: best.id, scalarFitness: 5 } },
+      { genotype: weak, fitness: { genotypeId: weak.id, scalarFitness: 0.1 } },
+      ...Array.from({ length: 6 }, (_, i) => {
+        const g = createSeedWalker(createRng(20 + i));
+        return { genotype: g, fitness: { genotypeId: g.id, scalarFitness: 0.2 } };
+      }),
+    ];
+    const ga = new SimpleGenerationalGA(0.5, 2, 0);
     const next = await ga.runGeneration(
       pop,
       {
@@ -142,10 +167,41 @@ describe('offspring diversity', () => {
       },
       ctx(17, 0),
     );
+    const preserved = next.filter((g) => g.metadata?.elitePreserved === true);
+    expect(preserved.length).toBe(2);
+    expect(preserved.some((g) => JSON.stringify(g.data) === JSON.stringify(best.data))).toBe(
+      true,
+    );
+    expect(preserved.every((g) => g.id !== best.id && g.id !== weak.id)).toBe(true);
+  });
+});
+
+describe('offspring diversity', () => {
+  it('elites preserve parent morphology while non-elites diversify', async () => {
+    const base = createSeedWalker(createRng(3));
+    const pop: ScoredGenotype[] = Array.from({ length: 8 }, (_, i) => {
+      const g = { ...structuredClone(base), id: `clone-${i}` };
+      return {
+        genotype: g,
+        fitness: { genotypeId: g.id, scalarFitness: 1, behaviorDescriptor: [1, 0.1] },
+      };
+    });
+    const ga = new SimpleGenerationalGA(0.6, 2, 0);
+    const next = await ga.runGeneration(
+      pop,
+      {
+        mutation: new RandomMutation(),
+        crossover: new SubtreeCrossover(),
+        selection: new TournamentSelection(2),
+      },
+      ctx(17, 0),
+    );
+    const baseJson = JSON.stringify(base.data);
+    const preserved = next.filter((g) => JSON.stringify(g.data) === baseJson);
+    expect(preserved.length).toBeGreaterThanOrEqual(2);
     const unique = new Set(next.map((g) => JSON.stringify(g.data)));
-    expect(unique.size).toBe(next.length);
-    // And none is a byte-identical copy of the shared parent
-    expect(unique.has(JSON.stringify(base.data))).toBe(false);
+    // Mutated offspring / different genomes exist alongside preserved elites
+    expect(unique.size).toBeGreaterThan(1);
   });
 });
 
