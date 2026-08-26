@@ -5,7 +5,7 @@ import {
   listNodeIds,
 } from '../encodings/directGraph.js';
 import { asCppn } from '../encodings/cppn.js';
-import type { CrossoverStrategy, EvolutionContext, Genotype } from '../types.js';
+import type { BodyEdge, CrossoverStrategy, EvolutionContext, Genotype } from '../types.js';
 import { pick, uuid } from '../util/rng.js';
 
 function subtreeCrossoverDirect(a: Genotype, b: Genotype, ctx: EvolutionContext): Genotype {
@@ -38,12 +38,14 @@ function subtreeCrossoverDirect(a: Genotype, b: Genotype, ctx: EvolutionContext)
   const oldSubtree = collectSubtreeIds(da, attachPoint);
   // Find parent edge to attachPoint and retarget
   let parentId: string | null = null;
-  let edgeIndex = -1;
+  let replacedEdge: BodyEdge | undefined;
   for (const [nid, node] of Object.entries(da.nodes)) {
-    const idx = node.children.findIndex((e) => e.childNodeId === attachPoint);
-    if (idx >= 0) {
+    const edge = node.children.find((e) => e.childNodeId === attachPoint);
+    if (edge) {
       parentId = nid;
-      edgeIndex = idx;
+      // Keep the replaced limb's attachment geometry for the donor subtree —
+      // a hardcoded offset collapsed all spliced limbs onto the same spot
+      replacedEdge = structuredClone(edge);
       break;
     }
   }
@@ -72,15 +74,16 @@ function subtreeCrossoverDirect(a: Genotype, b: Genotype, ctx: EvolutionContext)
   }
 
   const newRoot = idMap.get(donorRoot)!;
-  if (parentId && edgeIndex >= 0 && da.nodes[parentId]) {
+  if (parentId && da.nodes[parentId]) {
     const parent = da.nodes[parentId]!;
-    // Re-add edge (may have been filtered)
+    // Re-add edge (may have been filtered), reusing the original transform
     parent.children.push({
       childNodeId: newRoot,
-      transform: {
+      transform: replacedEdge?.transform ?? {
         position: [0, -0.25, 0],
         rotation: [0, 0, 0, 1],
       },
+      reflection: replacedEdge?.reflection,
     });
   } else {
     // Attach under genotype root

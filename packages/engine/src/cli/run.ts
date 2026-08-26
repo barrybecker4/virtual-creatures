@@ -22,9 +22,12 @@ async function main() {
   const algorithm = (arg('algorithm', 'generational') ?? 'generational') as
     | 'generational'
     | 'map-elites';
+  const selection = (arg('selection', 'tournament') ?? 'tournament') as
+    | 'tournament'
+    | 'novelty';
 
   console.log(
-    `Running evolution: task=${taskId} encoding=${encoding} pop=${population} gens=${generations} seed=${seed} mutation=${mutation}`,
+    `Running evolution: task=${taskId} encoding=${encoding} pop=${population} gens=${generations} seed=${seed} mutation=${mutation} selection=${selection}`,
   );
 
   const result = await runEvolution({
@@ -35,7 +38,7 @@ async function main() {
     seed,
     mutation,
     crossover: 'subtree',
-    selection: 'tournament',
+    selection,
     algorithm,
     concurrency: 2,
     recordBestReplay: false,

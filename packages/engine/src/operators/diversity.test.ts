@@ -122,6 +122,33 @@ describe('generational immigrants', () => {
   });
 });
 
+describe('offspring diversity', () => {
+  it('one generation bred from identical clones yields all-distinct genomes', async () => {
+    const base = createSeedWalker(createRng(3));
+    const pop: ScoredGenotype[] = Array.from({ length: 8 }, (_, i) => {
+      const g = { ...structuredClone(base), id: `clone-${i}` };
+      return {
+        genotype: g,
+        fitness: { genotypeId: g.id, scalarFitness: 1, behaviorDescriptor: [1, 0.1] },
+      };
+    });
+    const ga = new SimpleGenerationalGA();
+    const next = await ga.runGeneration(
+      pop,
+      {
+        mutation: new RandomMutation(),
+        crossover: new SubtreeCrossover(),
+        selection: new TournamentSelection(2),
+      },
+      ctx(17, 0),
+    );
+    const unique = new Set(next.map((g) => JSON.stringify(g.data)));
+    expect(unique.size).toBe(next.length);
+    // And none is a byte-identical copy of the shared parent
+    expect(unique.has(JSON.stringify(base.data))).toBe(false);
+  });
+});
+
 describe('swim episode length', () => {
   it('default swim evaluation allows longer travel than a short episode', async () => {
     await initRapier();

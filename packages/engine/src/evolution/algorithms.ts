@@ -1,4 +1,5 @@
 import type {
+  CppnData,
   CrossoverStrategy,
   EvolutionAlgorithm,
   EvolutionContext,
@@ -37,8 +38,17 @@ const DEFAULT_SPACE: BehaviorSpace = {
 /** Tiny perturbation so elites do not freeze the best-fitness chart. */
 function lightEliteMutate(genotype: Genotype, ctx: EvolutionContext): Genotype {
   if (genotype.encoding !== 'direct-graph') {
+    const clone = structuredClone(genotype);
+    if (clone.encoding === 'cppn') {
+      // Previously a rename-only clone — jitter one weight so elites drift too
+      const data = clone.data as CppnData;
+      if (data.connections.length > 0) {
+        const c = pick(data.connections, ctx.rng);
+        c.weight = clamp(c.weight + (ctx.rng() * 2 - 1) * 0.1, -3, 3);
+      }
+    }
     return {
-      ...structuredClone(genotype),
+      ...clone,
       id: uuid(ctx.rng),
       generation: ctx.generation + 1,
       parentIds: [genotype.id],
@@ -121,10 +131,11 @@ export class SimpleGenerationalGA implements EvolutionAlgorithm {
       if (ctx.rng() < this.crossoverRate) {
         child = await ops.crossover.crossover(p1.genotype, p2.genotype, ctx);
       } else {
-        child = structuredClone(p1.genotype);
+        // Clone must get its own id — reusing the parent id created duplicate
+        // ids in the population (confusing novelty's self-comparison skip)
         child = {
-          ...child,
-          id: child.id,
+          ...structuredClone(p1.genotype),
+          id: uuid(ctx.rng),
           parentIds: [p1.genotype.id],
           generation: ctx.generation + 1,
         };

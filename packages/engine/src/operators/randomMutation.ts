@@ -17,26 +17,50 @@ function mutationScale(generation: number): number {
   return Math.max(0.35, 1 - generation / 40);
 }
 
+/** Ops: 0 resize, 1 joint tweak, 2 neuron tweak, 3 add limb, 4 remove subtree. */
+function pickApplicableOp(
+  weighted: Array<{ op: number; weight: number }>,
+  rng: () => number,
+): number {
+  const total = weighted.reduce((s, w) => s + w.weight, 0);
+  let r = rng() * total;
+  for (const w of weighted) {
+    r -= w.weight;
+    if (r < 0) return w.op;
+  }
+  return weighted[weighted.length - 1]!.op;
+}
+
 function mutateDirectGraph(genotype: Genotype, ctx: EvolutionContext): Genotype {
   const data = cloneDirectGraphData(asDirectGraph(genotype));
   const ids = listNodeIds(data);
   const s = mutationScale(ctx.generation);
   const walkBias = ctx.taskId !== 'swim';
+  const nodeCap = walkBias ? 28 : 16;
 
+  // Joint/neuron tweaks on the root are phenotypic no-ops (the root has no
+  // parent joint and its neurons are never driven), so target attached nodes.
+  const attachedIds = ids.filter((id) => id !== data.rootId);
+  const neuronIds = attachedIds.filter((id) => data.nodes[id]!.neurons.length > 0);
+  // Removable: subtree must not loop back to the root and must leave ≥2 nodes
+  const removableIds = attachedIds.filter((id) => {
+    const subtree = collectSubtreeIds(data, id);
+    return !subtree.has(data.rootId) && ids.length - subtree.size >= 2;
+  });
+
+  // Only ops that can actually change the genome participate, so a mutation
+  // is never a silent clone (previously ~20% of swim mutations were no-ops).
+  const weighted: Array<{ op: number; weight: number }> = [
+    { op: 0, weight: walkBias ? 0.18 : 0.2 },
+  ];
+  if (attachedIds.length > 0) weighted.push({ op: 1, weight: walkBias ? 0.18 : 0.2 });
+  if (neuronIds.length > 0) weighted.push({ op: 2, weight: walkBias ? 0.19 : 0.2 });
   // On land, bias toward adding limbs (any count) over tall-torso reshaping
-  let op: number;
-  if (walkBias) {
-    const r = ctx.rng();
-    if (r < 0.18) op = 0;
-    else if (r < 0.36) op = 1;
-    else if (r < 0.55) op = 2;
-    else if (r < 0.88) op = 3; // add limb ~33%
-    else op = 4;
-  } else {
-    op = Math.floor(ctx.rng() * 5);
-  }
+  if (ids.length < nodeCap) weighted.push({ op: 3, weight: walkBias ? 0.33 : 0.2 });
+  if (removableIds.length > 0) weighted.push({ op: 4, weight: walkBias ? 0.12 : 0.2 });
+  const op = pickApplicableOp(weighted, ctx.rng);
 
-  if (op === 0 && ids.length > 0) {
+  if (op === 0) {
     // Resize a random node
     const id = pick(ids, ctx.rng);
     const node = data.nodes[id]!;
@@ -45,10 +69,26 @@ function mutateDirectGraph(genotype: Genotype, ctx: EvolutionContext): Genotype 
       clamp(perturb(node.dimensions[1], 0.08 * s, ctx.rng), 0.05, 1.5),
       clamp(perturb(node.dimensions[2], 0.08 * s, ctx.rng), 0.05, 1.2),
     ];
-  } else if (op === 1 && ids.length > 0) {
+  } else if (op === 1) {
     // Tweak joint limits / axis
-    const id = pick(ids, ctx.rng);
+    const id = pick(attachedIds, ctx.rng);
     const node = data.nodes[id]!;
+    if (node.joint.type !== 'hinge') {
+      // Revive dead limbs: only hinges are actuated by the simulator
+      node.joint.type = 'hinge';
+      if (!node.neurons.some((n) => n.kind === 'oscillator')) {
+        node.neurons.push(
+          {
+            kind: 'oscillator',
+            frequency: 0.45 + ctx.rng() * 0.55,
+            phase: ctx.rng() * Math.PI * 2,
+            amplitude: 0.55 + ctx.rng() * 0.35,
+            dutyCycle: walkBias ? 0.4 + ctx.rng() * 0.25 : 0.4 + ctx.rng() * 0.45,
+          },
+          { kind: 'motor', weight: 0.65 + ctx.rng() * 0.35 },
+        );
+      }
+    }
     node.joint.limits = [
       clamp(perturb(node.joint.limits[0], 0.2 * s, ctx.rng), -1.5, -0.45),
       clamp(perturb(node.joint.limits[1], 0.2 * s, ctx.rng), 0.45, 1.5),
@@ -70,9 +110,9 @@ function mutateDirectGraph(genotype: Genotype, ctx: EvolutionContext): Genotype 
           ];
       node.joint.axis = pick(axes, ctx.rng);
     }
-  } else if (op === 2 && ids.length > 0) {
+  } else if (op === 2) {
     // Tweak neuron params
-    const id = pick(ids, ctx.rng);
+    const id = pick(neuronIds, ctx.rng);
     const node = data.nodes[id]!;
     for (const n of node.neurons) {
       if (n.frequency !== undefined)
@@ -91,7 +131,7 @@ function mutateDirectGraph(genotype: Genotype, ctx: EvolutionContext): Genotype 
           : clamp(0.4 + ctx.rng() * 0.5, 0.15, 1);
       }
     }
-  } else if (op === 3 && ids.length < (walkBias ? 28 : 16)) {
+  } else if (op === 3) {
     // Add a limb (higher node cap on land so many-legged morphs can evolve)
     const parentId = pick(ids, ctx.rng);
     const parent = data.nodes[parentId]!;
@@ -158,20 +198,16 @@ function mutateDirectGraph(genotype: Genotype, ctx: EvolutionContext): Genotype 
         rotation: [0, 0, 0, 1],
       },
     });
-  } else if (op === 4 && ids.length > 3) {
-    // Remove a non-root leaf-ish node
-    const candidates = ids.filter((id) => id !== data.rootId);
-    const victim = pick(candidates, ctx.rng);
+  } else if (op === 4) {
+    // Remove a non-root subtree (candidates pre-checked to keep the root
+    // and leave at least a torso + one limb)
+    const victim = pick(removableIds, ctx.rng);
     const subtree = collectSubtreeIds(data, victim);
     // Detach edges pointing into subtree
     for (const node of Object.values(data.nodes)) {
       node.children = node.children.filter((e) => !subtree.has(e.childNodeId));
     }
     for (const id of subtree) delete data.nodes[id];
-    // Safety: ensure root still exists
-    if (!data.nodes[data.rootId]) {
-      return genotype;
-    }
   }
 
   return {
@@ -186,13 +222,17 @@ function mutateDirectGraph(genotype: Genotype, ctx: EvolutionContext): Genotype 
 
 function mutateCppn(genotype: Genotype, ctx: EvolutionContext): Genotype {
   const data = structuredClone(asCppn(genotype));
-  const op = Math.floor(ctx.rng() * 4);
   const s = mutationScale(ctx.generation);
 
-  if (op === 0 && data.connections.length) {
+  // Ops 0/1 need existing connections; only pick among applicable ops
+  const ops: number[] = [2, 3];
+  if (data.connections.length > 0) ops.push(0, 1);
+  const op = pick(ops, ctx.rng);
+
+  if (op === 0) {
     const c = pick(data.connections, ctx.rng);
     c.weight = clamp(c.weight + (ctx.rng() * 2 - 1) * 0.5 * s, -3, 3);
-  } else if (op === 1 && data.connections.length) {
+  } else if (op === 1) {
     const c = pick(data.connections, ctx.rng);
     c.enabled = !c.enabled;
   } else if (op === 2) {
@@ -205,7 +245,7 @@ function mutateCppn(genotype: Genotype, ctx: EvolutionContext): Genotype {
       activation: pick([...acts], ctx.rng),
     });
     const from = pick(
-      data.nodes.filter((n) => n.kind !== 'output'),
+      data.nodes.filter((n) => n.kind !== 'output' && n.id !== hiddenId),
       ctx.rng,
     );
     const to = pick(
@@ -230,7 +270,10 @@ function mutateCppn(genotype: Genotype, ctx: EvolutionContext): Genotype {
       innovation: nextInnovation(),
     });
   } else {
-    data.resolution = clamp(data.resolution + (ctx.rng() < 0.5 ? -1 : 1), 4, 10);
+    // Step resolution without saturating into a no-op at the bounds
+    let delta = ctx.rng() < 0.5 ? -1 : 1;
+    if (data.resolution + delta < 4 || data.resolution + delta > 10) delta = -delta;
+    data.resolution = clamp(data.resolution + delta, 4, 10);
   }
 
   return {

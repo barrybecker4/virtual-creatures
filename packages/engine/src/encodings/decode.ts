@@ -105,6 +105,9 @@ export function decodeDirectGraph(genotype: Genotype): Phenotype {
     visitedKeys.add(visitKey);
 
     const partId = `${node.id}#${partCounter++}`;
+    // Clone so the phenotype never aliases the genotype's neuron arrays
+    // (an in-place tweak downstream would otherwise corrupt the genome)
+    const neurons = structuredClone(node.neurons);
     const part: RigidPart = {
       id: partId,
       shape: node.shape,
@@ -112,7 +115,7 @@ export function decodeDirectGraph(genotype: Genotype): Phenotype {
       position: frame.position,
       rotation: frame.rotation,
       parentId: frame.parentPartId,
-      neurons: node.neurons,
+      neurons,
     };
 
     if (frame.parentPartId) {
@@ -126,7 +129,7 @@ export function decodeDirectGraph(genotype: Genotype): Phenotype {
     }
 
     parts.push(part);
-    controllerJoints.push({ partId, neurons: node.neurons });
+    controllerJoints.push({ partId, neurons });
 
     for (const edge of node.children) {
       const childNode = data.nodes[edge.childNodeId];
