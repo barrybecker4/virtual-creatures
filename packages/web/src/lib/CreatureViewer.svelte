@@ -4,8 +4,12 @@
   import * as THREE from 'three';
   import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 
-  export let frames: SimulationFrame[] | null = null;
-  export let playing = true;
+  interface Props {
+    frames?: SimulationFrame[] | null;
+    playing?: boolean;
+  }
+
+  let { frames = null, playing = true }: Props = $props();
 
   let canvas: HTMLCanvasElement;
   let renderer: THREE.WebGLRenderer;
@@ -13,14 +17,14 @@
   let camera: THREE.PerspectiveCamera;
   let controls: OrbitControls;
   let partMeshes = new Map<string, THREE.Mesh>();
-  let frameIndex = 0;
-  let playbackTime = 0;
+  let frameIndex = $state(0);
+  let playbackTime = $state(0);
   let lastTick = 0;
   let raf = 0;
   let disposed = false;
 
   /** Keep the camera target on the creature as it moves. */
-  let follow = true;
+  let follow = $state(true);
   let userOrbiting = false;
   let orbitResumeTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -223,13 +227,15 @@
 
   // Only reset when the frames *reference* changes — parent store updates
   // (e.g. status after "Favorite") must not wipe the scene mid-playback.
-  $: if (frames !== appliedFrames) {
-    appliedFrames = frames;
+  $effect(() => {
+    const next = frames;
+    if (next === appliedFrames) return;
+    appliedFrames = next;
     frameIndex = 0;
     playbackTime = 0;
     lastTick = 0;
-    if (frames) clearMeshes();
-  }
+    if (next) clearMeshes();
+  });
 
   onDestroy(() => {
     disposed = true;

@@ -39,6 +39,32 @@ function rotateVec(
   ];
 }
 
+/**
+ * Push a parent-local attach offset onto (or outside) the parent AABB surface
+ * so limbs don't spawn nested inside the torso mesh.
+ */
+function attachOnParentSurface(
+  local: [number, number, number],
+  parentDims: [number, number, number],
+): [number, number, number] {
+  const half: [number, number, number] = [
+    Math.max(0.04, parentDims[0] * 0.5),
+    Math.max(0.04, parentDims[1] * 0.5),
+    Math.max(0.04, parentDims[2] * 0.5),
+  ];
+  let [lx, ly, lz] = local;
+  if (Math.hypot(lx, ly, lz) < 1e-4) {
+    ly = -half[1];
+  }
+  const ax = Math.abs(lx) / half[0];
+  const ay = Math.abs(ly) / half[1];
+  const az = Math.abs(lz) / half[2];
+  const t = Math.max(ax, ay, az, 1e-6);
+  // Scale to the surface (t<1 → inside), then a small outward margin
+  const s = (1 / t) * 1.06;
+  return [lx * s, ly * s, lz * s];
+}
+
 /** Expand direct-graph genotype into a concrete rigid body graph (Sims-style). */
 export function decodeDirectGraph(genotype: Genotype): Phenotype {
   const data = asDirectGraph(genotype);
@@ -111,6 +137,7 @@ export function decodeDirectGraph(genotype: Genotype): Phenotype {
 
       let localPos = [...edge.transform.position] as [number, number, number];
       if (edge.reflection) localPos = [-localPos[0], localPos[1], localPos[2]];
+      localPos = attachOnParentSurface(localPos, node.dimensions);
 
       const worldOffset = rotateVec(frame.rotation, localPos);
       const attach: [number, number, number] = [
@@ -124,7 +151,7 @@ export function decodeDirectGraph(genotype: Genotype): Phenotype {
           ? [worldOffset[0] / len, worldOffset[1] / len, worldOffset[2] / len]
           : [0, -1, 0];
       // Place the child's COM past the hinge so the limb articulates at the joint
-      const along = childNode.dimensions[1] * 0.5 + 0.02;
+      const along = Math.max(childNode.dimensions[1] * 0.55 + 0.05, 0.14);
       const childPos: [number, number, number] = [
         attach[0] + dir[0] * along,
         attach[1] + dir[1] * along,

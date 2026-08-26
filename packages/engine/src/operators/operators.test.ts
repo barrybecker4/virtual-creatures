@@ -133,11 +133,11 @@ describe('MAP-Elites', () => {
     const map = new MapElitesAlgorithm(walkTask.behaviorSpace);
     const weak: ScoredGenotype = {
       genotype: createSeedDirectGraph(createRng(1)),
-      fitness: { genotypeId: 'a', scalarFitness: 1, behaviorDescriptor: [2, 1] },
+      fitness: { genotypeId: 'a', scalarFitness: 1, behaviorDescriptor: [2, 0.12] },
     };
     const strong: ScoredGenotype = {
       genotype: createSeedDirectGraph(createRng(2)),
-      fitness: { genotypeId: 'b', scalarFitness: 4, behaviorDescriptor: [2.1, 1.05] },
+      fitness: { genotypeId: 'b', scalarFitness: 4, behaviorDescriptor: [2.1, 0.13] },
     };
     map.ingest([weak]);
     map.ingest([strong]);
@@ -152,16 +152,17 @@ describe('MAP-Elites', () => {
     map.ingest([
       {
         genotype: createSeedDirectGraph(createRng(1)),
-        fitness: { genotypeId: 'a', scalarFitness: 1, behaviorDescriptor: [0.5, 0.4] },
+        fitness: { genotypeId: 'a', scalarFitness: 1, behaviorDescriptor: [0.5, 0.02] },
       },
       {
         genotype: createSeedDirectGraph(createRng(2)),
-        fitness: { genotypeId: 'b', scalarFitness: 1, behaviorDescriptor: [10, 2.4] },
+        fitness: { genotypeId: 'b', scalarFitness: 1, behaviorDescriptor: [10, 0.35] },
       },
     ]);
     const snap = map.snapshot();
     expect(snap.occupied).toBe(2);
     expect(snap.axes[0].name).toBe('Distance');
+    expect(snap.axes[1].name).toBe('Gait');
   });
 });
 

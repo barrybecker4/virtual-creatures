@@ -27,19 +27,22 @@ export interface TaskDefinition {
 
 export const walkTask: TaskDefinition = {
   id: 'walk',
-  description: 'Maximize whole-body (COM) horizontal displacement on land without exploding',
+  description:
+    'Maximize COM travel via limbed gait on land (any leg count; penalize roll / stand-wobble)',
   environment: 'land',
   behaviorSpace: {
     binsPerDim: 10,
     axes: [
       { name: 'Distance', range: [0, 12] },
-      { name: 'Peak height', range: [0, 2.8] },
+      { name: 'Gait', range: [0, 0.4] },
     ],
   },
   score: (state) => {
     const dx = state.comPosition[0] - state.initialComPosition[0];
     const dz = state.comPosition[2] - state.initialComPosition[2];
     const horizontal = Math.sqrt(dx * dx + dz * dz);
+    const upright = Math.min(1, Math.max(0, state.meanUpright));
+    const gait = Math.min(1, Math.max(0, state.contactFlipRate));
     const raw = {
       distance: horizontal,
       comDistance: horizontal,
@@ -49,21 +52,60 @@ export const walkTask: TaskDefinition = {
       span: state.maxSpan,
       jointError: state.maxJointError,
       exploded: state.exploded ? 1 : 0,
+      meanUpright: upright,
+      meanRootAngSpeed: state.meanRootAngSpeed,
+      torsoGroundFraction: state.torsoGroundFraction,
+      limbContactFraction: state.limbContactFraction,
+      meanHingeExcursion: state.meanHingeExcursion,
+      limbCount: state.limbCount,
+      meanLimbContactCount: state.meanLimbContactCount,
+      contactFlipRate: gait,
     };
     if (state.exploded) {
-      return { scalarFitness: 0, behaviorDescriptor: [0, state.maxComHeight], raw };
+      return { scalarFitness: 0, behaviorDescriptor: [0, gait], raw };
     }
-    // Prefer net travel over thrashing / spinning in place
+
+    // Straight travel over thrashing / spinning paths
     const efficiency = horizontal / (state.comPathLength + 0.35);
-    const heightBonus = Math.min(Math.max(state.comPosition[1], 0), 1.5) * 0.05;
+    const efficiencyFactor = 0.35 + 0.65 * Math.min(1, efficiency);
+
+    // Anti-roll only — no tall-torso preference (crawlers / low COM are fine)
+    const tumbleFactor = 1 / (1 + Math.max(0, state.meanRootAngSpeed - 2.0) * 0.6);
+    const bellyFactor =
+      state.torsoGroundFraction > 0.5
+        ? Math.max(0.15, 1 - (state.torsoGroundFraction - 0.5) * 2.2)
+        : 1;
+    // Fully inverted assemblies (rare) get a soft hit; side-lying crawlers OK
+    const invertFactor = upright < 0.15 ? 0.35 + upright * 2 : 1;
+
+    // Limbed mobility multiplier — additive stand/wobble bonuses intentionally omitted
+    const hasLimbs = state.limbCount >= 1;
+    const limbPresence = hasLimbs ? 1 : 0.12;
+    const stepping = Math.min(1, gait / 0.1);
+    const artic = Math.min(1, state.meanHingeExcursion / 1.6);
+    const footUse =
+      state.meanLimbContactCount > 0.1
+        ? Math.min(1, state.meanLimbContactCount / 1.5)
+        : 0.08;
+    const gaitFactor =
+      0.15 + 0.85 * limbPresence * (0.4 * stepping + 0.35 * artic + 0.25 * footUse);
+
     const flyPenalty = state.maxComHeight > 2.4 ? (state.maxComHeight - 2.4) * 1.2 : 0;
+
+    // Fitness is almost entirely distance × gait quality — stand-and-wobble ≈ 0
     const fitness = Math.max(
       0,
-      horizontal * (0.55 + 0.45 * Math.min(1, efficiency)) + heightBonus - flyPenalty,
+      horizontal *
+        efficiencyFactor *
+        tumbleFactor *
+        bellyFactor *
+        invertFactor *
+        gaitFactor -
+        flyPenalty,
     );
     return {
       scalarFitness: fitness,
-      behaviorDescriptor: [horizontal, state.maxComHeight],
+      behaviorDescriptor: [horizontal, gait],
       raw,
     };
   },

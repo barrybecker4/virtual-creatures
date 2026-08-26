@@ -57,4 +57,27 @@ describe('rapier simulation', () => {
     expect(result.raw?.span ?? 0).toBeGreaterThan(0);
     expect((result.raw?.jointError ?? 1) as number).toBeLessThan(0.35);
   }, 30_000);
+
+  it('reports gait metrics used by the walk scorer', async () => {
+    await initRapier();
+    const g = createSeedDirectGraph(createRng(42));
+    const result = await evaluateGenotype(g, 'walk', { maxSteps: 120 });
+    expect(result.raw?.meanUpright).toBeTypeOf('number');
+    expect(result.raw?.meanRootAngSpeed).toBeTypeOf('number');
+    expect(result.raw?.torsoGroundFraction).toBeTypeOf('number');
+    expect(result.raw?.limbContactFraction).toBeTypeOf('number');
+    expect(result.raw?.meanHingeExcursion).toBeTypeOf('number');
+    expect(result.raw?.limbCount).toBeTypeOf('number');
+    expect(result.raw?.contactFlipRate).toBeTypeOf('number');
+    expect(result.behaviorDescriptor).toHaveLength(2);
+  }, 30_000);
+
+  it('drives hinges so seed limbs articulate (not a rigid glued blob)', async () => {
+    await initRapier();
+    const g = createSeedDirectGraph(createRng(42));
+    const result = await evaluateGenotype(g, 'walk', { maxSteps: 180 });
+    // Relative angvel across hinges should be clearly non-trivial
+    expect(result.raw?.meanHingeExcursion ?? 0).toBeGreaterThan(0.35);
+    expect(result.raw?.limbCount ?? 0).toBeGreaterThanOrEqual(2);
+  }, 30_000);
 });

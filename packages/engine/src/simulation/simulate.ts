@@ -1,7 +1,7 @@
 import RAPIER from '@dimforge/rapier3d-compat';
 import { decode } from '../encodings/decode.js';
 import type { FitnessResult, Genotype, Phenotype, SimulationFrame, SimulationState } from '../types.js';
-import { getTask, motorCommand, SWIM_SURFACE_Y, type TaskDefinition } from './tasks.js';
+import { getTask, motorCommand, motorVelocity, SWIM_SURFACE_Y, type TaskDefinition } from './tasks.js';
 
 let rapierReady: Promise<void> | null = null;
 
@@ -130,11 +130,27 @@ function applyHydrodynamicDrag(
   body.addTorque({ x: tauWorld[0], y: tauWorld[1], z: tauWorld[2] }, true);
 }
 
-function driveHinge(joint: RAPIER.ImpulseJoint, targetAngle: number, water: boolean): void {
+function driveHinge(
+  joint: RAPIER.ImpulseJoint,
+  targetAngle: number,
+  targetVel: number,
+  water: boolean,
+): void {
   if (joint.type() !== RAPIER.JointType.Revolute) return;
   const revolute = joint as RAPIER.RevoluteImpulseJoint;
-  // Softer land servos reduce joint stretch / explosions; water stays stronger for paddle thrust
-  revolute.configureMotorPosition(targetAngle, water ? 14 : 10, water ? 9 : 8);
+  // Position + velocity feed-forward so hinges actually swing instead of locking mid-range
+  const stiffness = water ? 16 : 20;
+  const damping = water ? 2.2 : 1.6;
+  revolute.configureMotor(targetAngle, targetVel, stiffness, damping);
+}
+
+/** Keep hinge travel wide enough that appendages visibly articulate. */
+function ensureHingeRange(limits: [number, number], minSpan = 1.0): [number, number] {
+  let lo = Math.min(limits[0], limits[1]);
+  let hi = Math.max(limits[0], limits[1]);
+  if (hi - lo >= minSpan) return [lo, hi];
+  const mid = (lo + hi) * 0.5;
+  return [mid - minSpan * 0.5, mid + minSpan * 0.5];
 }
 
 const JOINT_ERROR_EXPLODE = 0.35;
@@ -201,6 +217,29 @@ function maxJointAnchorError(handles: BodyHandle[]): number {
   return maxErr;
 }
 
+/** Conservative radius for near-ground contact heuristics. */
+function approxRadius(h: BodyHandle): number {
+  return Math.max(h.dimensions[0], h.dimensions[1], h.dimensions[2]) * 0.5;
+}
+
+/** Ground surface is at y≈0; treat parts whose lowest extent is within eps as contacting. */
+function nearGround(h: BodyHandle, groundEps = 0.14): boolean {
+  return h.body.translation().y - approxRadius(h) < groundEps;
+}
+
+function rootUpright(root: BodyHandle): number {
+  const r = root.body.rotation();
+  const up = rotateVec([r.x, r.y, r.z, r.w], [0, 1, 0]);
+  return Math.max(0, Math.min(1, up[1]));
+}
+
+/** Relative angular speed across a hinge — proxy for articulation (no angle() in rapier-compat). */
+function jointRelativeAngSpeed(joint: RAPIER.ImpulseJoint): number {
+  const w1 = joint.body1().angvel();
+  const w2 = joint.body2().angvel();
+  return Math.hypot(w1.x - w2.x, w1.y - w2.y, w1.z - w2.z);
+}
+
 export async function simulate(opts: SimulateOptions): Promise<FitnessResult> {
   await initRapier();
 
@@ -225,8 +264,9 @@ export async function simulate(opts: SimulateOptions): Promise<FitnessResult> {
   const byPartId = new Map<string, BodyHandle>();
 
   for (const part of opts.phenotype.bodyPlan.parts) {
-    const linDamp = water ? 0.12 : 0.35;
-    const angDamp = water ? 0.35 : 1.4;
+    // High ang damping made every assembly look like a glued rigid blob
+    const linDamp = water ? 0.12 : 0.18;
+    const angDamp = water ? 0.28 : 0.35;
     const desc = RAPIER.RigidBodyDesc.dynamic()
       .setTranslation(...part.position)
       .setRotation({ x: part.rotation[0], y: part.rotation[1], z: part.rotation[2], w: part.rotation[3] })
@@ -298,8 +338,9 @@ export async function simulate(opts: SimulateOptions): Promise<FitnessResult> {
     joint.setContactsEnabled(false);
     if (joint.type() === RAPIER.JointType.Revolute) {
       const revolute = joint as RAPIER.RevoluteImpulseJoint;
-      const [lo, hi] = part.joint.limits;
-      revolute.setLimits(Math.min(lo, hi), Math.max(lo, hi));
+      const [lo, hi] = ensureHingeRange(part.joint.limits);
+      child.jointLimits = [lo, hi];
+      revolute.setLimits(lo, hi);
       revolute.configureMotorModel(RAPIER.MotorModel.ForceBased);
     }
     child.joint = joint;
@@ -333,11 +374,32 @@ export async function simulate(opts: SimulateOptions): Promise<FitnessResult> {
     initialSpan,
     maxJointError: 0,
     exploded: false,
+    meanUpright: 1,
+    meanRootAngSpeed: 0,
+    torsoGroundFraction: 0,
+    limbContactFraction: 0,
+    meanHingeExcursion: 0,
+    limbCount: 0,
+    meanLimbContactCount: 0,
+    contactFlipRate: 0,
   };
 
   const replay: SimulationFrame[] = [];
   let prevPos = { ...initial };
   let prevCom = { x: initialCom[0], y: initialCom[1], z: initialCom[2] };
+
+  // Accumulators for gait / anti-roll metrics (land tasks primarily)
+  let uprightSum = 0;
+  let angSpeedSum = 0;
+  let torsoGroundSteps = 0;
+  let limbContactSum = 0;
+  let limbContactCountSum = 0;
+  let hingeExcursionSum = 0;
+  let contactFlips = 0;
+  let metricSteps = 0;
+  let prevContactMask = '';
+  const limbHandles = handles.filter((h) => h.partId !== rootHandle.partId);
+  state.limbCount = limbHandles.length;
 
   for (let step = 0; step < maxSteps; step++) {
     const t = step * dt;
@@ -350,7 +412,10 @@ export async function simulate(opts: SimulateOptions): Promise<FitnessResult> {
       const mid = (lo + hi) * 0.5;
       const half = (hi - lo) * 0.5;
       const target = mid + cmd * half;
-      driveHinge(h.joint, target, water);
+      // Map command derivative onto hinge angle velocity (rad/s)
+      const cmdVel = motorVelocity(h.neurons, t);
+      const targetVel = cmdVel * half;
+      driveHinge(h.joint, target, targetVel, water);
     }
 
     if (water) {
@@ -410,6 +475,35 @@ export async function simulate(opts: SimulateOptions): Promise<FitnessResult> {
     const jointErr = maxJointAnchorError(handles);
     state.maxJointError = Math.max(state.maxJointError, jointErr);
 
+    // Gait / anti-roll metrics
+    metricSteps += 1;
+    uprightSum += rootUpright(rootHandle);
+    const rw = rootHandle.body.angvel();
+    angSpeedSum += Math.hypot(rw.x, rw.y, rw.z);
+    if (nearGround(rootHandle)) torsoGroundSteps += 1;
+    if (limbHandles.length > 0) {
+      let contacting = 0;
+      let mask = '';
+      for (const h of limbHandles) {
+        const hit = nearGround(h);
+        if (hit) contacting += 1;
+        mask += hit ? '1' : '0';
+      }
+      limbContactSum += contacting / limbHandles.length;
+      limbContactCountSum += contacting;
+      if (metricSteps > 1 && mask !== prevContactMask) contactFlips += 1;
+      prevContactMask = mask;
+    }
+    let stepHingeExcursion = 0;
+    let hingeCount = 0;
+    for (const h of handles) {
+      if (!h.joint) continue;
+      if (h.joint.type() !== RAPIER.JointType.Revolute) continue;
+      stepHingeExcursion += jointRelativeAngSpeed(h.joint);
+      hingeCount += 1;
+    }
+    if (hingeCount > 0) hingeExcursionSum += stepHingeExcursion / hingeCount;
+
     const spanLimit = state.initialSpan * SPAN_MULT_EXPLODE + SPAN_EXTRA_EXPLODE;
     if (jointErr > JOINT_ERROR_EXPLODE || span > spanLimit || extremeAfterClamp) {
       state.exploded = true;
@@ -439,6 +533,15 @@ export async function simulate(opts: SimulateOptions): Promise<FitnessResult> {
     const speed = Math.hypot(rv.x, rv.y, rv.z);
     if (speed > (water ? 12 : 18)) break;
   }
+
+  const n = Math.max(1, metricSteps);
+  state.meanUpright = uprightSum / n;
+  state.meanRootAngSpeed = angSpeedSum / n;
+  state.torsoGroundFraction = torsoGroundSteps / n;
+  state.limbContactFraction = limbContactSum / n;
+  state.meanHingeExcursion = hingeExcursionSum / n;
+  state.meanLimbContactCount = limbContactCountSum / n;
+  state.contactFlipRate = contactFlips / n;
 
   const scored = opts.task.score(state);
   world.free();

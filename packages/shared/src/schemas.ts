@@ -98,7 +98,28 @@ export interface GalleryItem {
   encoding: string;
   thumbnailKey?: string;
   createdAt: string;
+  taskId?: string | null;
+  genotype?: unknown | null;
 }
+
+export const CreateGalleryItemSchema = z.object({
+  runId: z.string().min(1),
+  genotypeId: z.string().min(1),
+  name: z.string().min(1).max(128),
+  fitness: z.number(),
+  encoding: z.enum(['direct-graph', 'cppn']),
+  taskId: z.enum(['walk', 'jump', 'reach', 'swim']),
+  genotype: z.object({
+    id: z.string(),
+    encoding: z.enum(['direct-graph', 'cppn']),
+    data: z.unknown(),
+    parentIds: z.array(z.string()).default([]),
+    generation: z.number().int().nonnegative().default(0),
+    metadata: z.record(z.unknown()).optional(),
+  }),
+});
+
+export type CreateGalleryItemRequest = z.infer<typeof CreateGalleryItemSchema>;
 
 export const UpsertEliteSchema = z.object({
   taskId: z.enum(['walk', 'jump', 'reach', 'swim']),

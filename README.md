@@ -36,7 +36,9 @@ pnpm dev
 
 Without an API key the Worker returns a validated stub edit so the LLM strategy path still runs end-to-end.
 
-**Elites pool:** finished runs auto-save their best creature to D1. On the Run page, the **Elite seed** slider (default 50%) mixes that pool into generation 0 so you do not always cold-start. Manage the collection at `/elites` (view / delete / clear). Requires the worker + migrations above.
+**Elites pool:** finished runs auto-save their best creature to D1. On the Run page, the **Elite seed** slider (default 50%) mixes that pool into generation 0 so you do not always cold-start. Manage the collection at `/elites` (view / delete / clear / play). Requires the worker + migrations above.
+
+**Gallery / Elites playback:** favoriting stores the full genotype + task so `/gallery` and `/elites` can re-simulate and animate any saved creature. Re-run `pnpm db:migrate:local` after pulling (includes gallery `genotype_json` / `task_id` columns). Legacy gallery rows without a genotype must be re-favorited to play.
 
 ## Strategy comparison
 

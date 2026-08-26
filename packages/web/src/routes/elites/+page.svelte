@@ -1,6 +1,8 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import type { Genotype } from '@vc/engine';
   import { setup } from '$lib/stores';
+  import CreaturePlaybackPanel from '$lib/CreaturePlaybackPanel.svelte';
 
   interface EliteRow {
     id: string;
@@ -8,6 +10,7 @@
     encoding: string;
     genotypeId: string;
     fitness: number;
+    genotype?: Genotype | null;
     sourceRunId?: string | null;
     createdAt: string;
   }
@@ -18,6 +21,15 @@
   let busy = $state(false);
   let filterTask = $state<'walk' | 'jump' | 'reach' | 'swim' | ''>($setup.taskId);
   let filterEncoding = $state<'direct-graph' | 'cppn' | ''>($setup.encoding);
+  let selected = $state<EliteRow | null>(null);
+
+  function canPlay(item: EliteRow): item is EliteRow & { genotype: Genotype } {
+    return !!item.genotype && typeof item.genotype.id === 'string';
+  }
+
+  function select(item: EliteRow) {
+    selected = item;
+  }
 
   async function load() {
     loading = true;
@@ -30,6 +42,9 @@
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = (await res.json()) as { items: EliteRow[] };
       items = data.items ?? [];
+      if (selected && !items.some((i) => i.id === selected!.id)) {
+        selected = null;
+      }
     } catch (e) {
       error = e instanceof Error ? e.message : String(e);
       items = [];
@@ -38,12 +53,14 @@
     }
   }
 
-  async function removeOne(id: string) {
+  async function removeOne(id: string, ev: MouseEvent) {
+    ev.stopPropagation();
     busy = true;
     try {
       const res = await fetch(`${$setup.llmBaseUrl}/api/elites/${id}`, { method: 'DELETE' });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       items = items.filter((i) => i.id !== id);
+      if (selected?.id === id) selected = null;
     } catch (e) {
       error = e instanceof Error ? e.message : String(e);
     } finally {
@@ -63,6 +80,7 @@
       const res = await fetch(`${$setup.llmBaseUrl}/api/elites?${qs}`, { method: 'DELETE' });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       items = [];
+      selected = null;
     } catch (e) {
       error = e instanceof Error ? e.message : String(e);
     } finally {
@@ -78,8 +96,8 @@
 <section class="wrap">
   <h1>Elites</h1>
   <p class="lede">
-    Best creatures saved from finished runs. Used to seed future populations (see Elite seed slider
-    on Run). Backed by the Worker D1 store.
+    Best creatures saved from finished runs. Click a creature to simulate and watch it. Used to seed
+    future populations (see Elite seed slider on Run).
   </p>
 
   <div class="filters">
@@ -107,38 +125,62 @@
     </button>
   </div>
 
-  {#if loading}
-    <p class="muted">Loading…</p>
-  {:else if error}
-    <p class="muted">
-      Could not load elites ({error}). Start the worker with <code>pnpm dev:worker</code> and run
-      <code>pnpm --filter @vc/worker db:migrate:local</code>.
-    </p>
-  {:else if items.length === 0}
-    <p class="muted">No elites yet. Finish a run to auto-save the best creature.</p>
-  {:else}
-    <ul class="grid">
-      {#each items as item}
-        <li>
-          <div class="row">
-            <strong>{item.taskId} · {item.encoding}</strong>
-            <span class="fit">{item.fitness.toFixed(3)}</span>
-          </div>
-          <span class="meta">
-            {item.genotypeId.slice(0, 8)} · {new Date(item.createdAt).toLocaleString()}
-          </span>
-          <button type="button" class="del" disabled={busy} onclick={() => void removeOne(item.id)}>
-            Delete
-          </button>
-        </li>
-      {/each}
-    </ul>
-  {/if}
+  <div class="main">
+    <div class="list-col">
+      {#if loading}
+        <p class="muted">Loading…</p>
+      {:else if error}
+        <p class="muted">
+          Could not load elites ({error}). Start the worker with <code>pnpm dev:worker</code> and run
+          <code>pnpm --filter @vc/worker db:migrate:local</code>.
+        </p>
+      {:else if items.length === 0}
+        <p class="muted">No elites yet. Finish a run to auto-save the best creature.</p>
+      {:else}
+        <ul class="grid">
+          {#each items as item}
+            <li class:active={selected?.id === item.id}>
+              <button type="button" class="row-btn" onclick={() => select(item)}>
+                <div class="row">
+                  <strong>{item.taskId} · {item.encoding}</strong>
+                  <span class="fit">{item.fitness.toFixed(3)}</span>
+                </div>
+                <span class="meta">
+                  {item.genotypeId.slice(0, 8)} · {new Date(item.createdAt).toLocaleString()}
+                  {#if !canPlay(item)}
+                    · missing genotype
+                  {/if}
+                </span>
+              </button>
+              <button
+                type="button"
+                class="del"
+                disabled={busy}
+                onclick={(e) => void removeOne(item.id, e)}
+              >
+                Delete
+              </button>
+            </li>
+          {/each}
+        </ul>
+      {/if}
+    </div>
+
+    <div class="playback-col">
+      <CreaturePlaybackPanel
+        genotype={selected && canPlay(selected) ? selected.genotype : null}
+        taskId={selected?.taskId ?? null}
+        label={selected
+          ? `${selected.taskId} · ${selected.encoding} · fitness ${selected.fitness.toFixed(3)}`
+          : null}
+      />
+    </div>
+  </div>
 </section>
 
 <style>
   .wrap {
-    max-width: 720px;
+    max-width: 1100px;
   }
   h1 {
     font-family: var(--font-display);
@@ -187,6 +229,21 @@
     color: #e07070;
     border-color: rgba(224, 112, 112, 0.4);
   }
+  .main {
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: 1.25rem;
+    align-items: start;
+  }
+  @media (min-width: 900px) {
+    .main {
+      grid-template-columns: minmax(260px, 1fr) minmax(340px, 1.15fr);
+    }
+    .playback-col {
+      position: sticky;
+      top: 1rem;
+    }
+  }
   .grid {
     list-style: none;
     padding: 0;
@@ -197,17 +254,32 @@
   li {
     display: grid;
     grid-template-columns: 1fr auto;
-    gap: 0.2rem 1rem;
-    padding: 0.85rem 1rem;
+    gap: 0.2rem 0.75rem;
+    align-items: center;
+    padding: 0.35rem 0.5rem 0.35rem 0;
     border: 1px solid var(--line);
     border-radius: 12px;
     background: rgba(20, 32, 26, 0.65);
+  }
+  li.active {
+    outline: 1px solid var(--accent);
+  }
+  .row-btn {
+    display: grid;
+    gap: 0.2rem;
+    padding: 0.5rem 0.5rem 0.5rem 1rem;
+    border: 0;
+    background: transparent;
+    color: inherit;
+    text-align: left;
+    cursor: pointer;
+    font: inherit;
+    min-width: 0;
   }
   .row {
     display: flex;
     justify-content: space-between;
     gap: 1rem;
-    grid-column: 1 / -1;
   }
   .fit {
     font-family: var(--font-mono);
@@ -221,6 +293,8 @@
     align-self: center;
     font-size: 0.85rem;
     padding: 0.25rem 0.55rem;
+    color: #e07070;
+    border-color: rgba(224, 112, 112, 0.4);
   }
   .muted {
     color: var(--muted);

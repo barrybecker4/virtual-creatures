@@ -1,4 +1,4 @@
-import { LLMGenotypeSchema, RateRunSchema, UpsertEliteSchema } from '@vc/shared';
+import { CreateGalleryItemSchema, LLMGenotypeSchema, RateRunSchema, UpsertEliteSchema } from '@vc/shared';
 
 export interface Env {
   DB: D1Database;
@@ -17,7 +17,7 @@ async function sha256(text: string): Promise<string> {
 
 const cors = {
   'access-control-allow-origin': '*',
-  'access-control-allow-methods': 'GET,POST,OPTIONS',
+  'access-control-allow-methods': 'GET,POST,PUT,DELETE,OPTIONS',
   'access-control-allow-headers': 'content-type',
 };
 
@@ -350,27 +350,70 @@ export default {
 
       if (path === '/api/gallery' && request.method === 'GET') {
         const { results } = await env.DB.prepare(
-          `SELECT id, run_id as runId, genotype_id as genotypeId, name, fitness, encoding, thumbnail_key as thumbnailKey, created_at as createdAt
+          `SELECT id, run_id as runId, genotype_id as genotypeId, name, fitness, encoding,
+                  thumbnail_key as thumbnailKey, created_at as createdAt,
+                  task_id as taskId, genotype_json as genotypeJson
            FROM gallery ORDER BY created_at DESC LIMIT 100`,
         ).all();
-        return json({ items: results });
+
+        const items = (results ?? []).map((row) => {
+          const r = row as Record<string, unknown>;
+          let genotype: unknown = null;
+          if (r.genotypeJson) {
+            try {
+              genotype = JSON.parse(String(r.genotypeJson));
+            } catch {
+              genotype = null;
+            }
+          }
+          return {
+            id: r.id,
+            runId: r.runId,
+            genotypeId: r.genotypeId,
+            name: r.name,
+            fitness: r.fitness,
+            encoding: r.encoding,
+            thumbnailKey: r.thumbnailKey,
+            createdAt: r.createdAt,
+            taskId: r.taskId ?? null,
+            genotype,
+          };
+        });
+        return json({ items });
       }
 
       if (path === '/api/gallery' && request.method === 'POST') {
-        const body = (await request.json()) as {
-          runId: string;
-          genotypeId: string;
-          name: string;
-          fitness: number;
-          encoding: string;
-        };
+        let body: ReturnType<typeof CreateGalleryItemSchema.parse>;
+        try {
+          body = CreateGalleryItemSchema.parse(await request.json());
+        } catch (err) {
+          return json({ error: 'invalid gallery payload', detail: String(err) }, 400);
+        }
         const id = crypto.randomUUID();
         await env.DB.prepare(
-          `INSERT INTO gallery (id, run_id, genotype_id, name, fitness, encoding) VALUES (?, ?, ?, ?, ?, ?)`,
+          `INSERT INTO gallery (id, run_id, genotype_id, name, fitness, encoding, task_id, genotype_json)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
         )
-          .bind(id, body.runId, body.genotypeId, body.name, body.fitness, body.encoding)
+          .bind(
+            id,
+            body.runId,
+            body.genotypeId,
+            body.name,
+            body.fitness,
+            body.encoding,
+            body.taskId,
+            JSON.stringify(body.genotype),
+          )
           .run();
         return json({ id }, 201);
+      }
+
+      const galleryMatch = path.match(/^\/api\/gallery\/([^/]+)$/);
+      if (galleryMatch && request.method === 'DELETE') {
+        const id = galleryMatch[1]!;
+        const result = await env.DB.prepare(`DELETE FROM gallery WHERE id = ?`).bind(id).run();
+        if (!result.meta.changes) return json({ error: 'not found' }, 404);
+        return json({ ok: true });
       }
 
       if (path === '/api/elites' && request.method === 'GET') {

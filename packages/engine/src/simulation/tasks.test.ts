@@ -18,6 +18,14 @@ function baseState(overrides: Partial<SimulationState> = {}): SimulationState {
     initialSpan: 1.1,
     maxJointError: 0.05,
     exploded: false,
+    meanUpright: 0.9,
+    meanRootAngSpeed: 0.4,
+    torsoGroundFraction: 0.05,
+    limbContactFraction: 0.35,
+    meanHingeExcursion: 1.0,
+    limbCount: 4,
+    meanLimbContactCount: 1.2,
+    contactFlipRate: 0.15,
     ...overrides,
   };
 }
@@ -32,7 +40,6 @@ describe('walkTask scoring', () => {
   });
 
   it('scores COM horizontal displacement, not root alone', () => {
-    // Root stayed put; COM moved 4m in +x
     const scored = walkTask.score(
       baseState({
         rootPosition: [0, 0.8, 0],
@@ -59,5 +66,71 @@ describe('walkTask scoring', () => {
       }),
     );
     expect(traveling.scalarFitness).toBeGreaterThan(thrashing.scalarFitness);
+  });
+
+  it('prefers limbed travel over stand-and-wobble', () => {
+    const walker = walkTask.score(
+      baseState({
+        comPosition: [4, 0.5, 0],
+        comPathLength: 4.4,
+        meanUpright: 0.7,
+        meanRootAngSpeed: 0.6,
+        torsoGroundFraction: 0.1,
+        limbCount: 6,
+        meanLimbContactCount: 2,
+        contactFlipRate: 0.18,
+        meanHingeExcursion: 1.4,
+      }),
+    );
+    const wobbler = walkTask.score(
+      baseState({
+        comPosition: [0.4, 0.9, 0],
+        comPathLength: 1.2,
+        meanUpright: 0.98,
+        meanRootAngSpeed: 0.3,
+        torsoGroundFraction: 0,
+        limbCount: 2,
+        meanLimbContactCount: 0.2,
+        contactFlipRate: 0.01,
+        meanHingeExcursion: 0.8,
+      }),
+    );
+    expect(walker.scalarFitness).toBeGreaterThan(wobbler.scalarFitness);
+    expect(wobbler.scalarFitness).toBeLessThan(0.5);
+  });
+
+  it('prefers limbed gait over rolling at equal distance', () => {
+    const walker = walkTask.score(
+      baseState({
+        comPosition: [4, 0.5, 0],
+        comPathLength: 4.3,
+        meanUpright: 0.75,
+        meanRootAngSpeed: 0.5,
+        torsoGroundFraction: 0.08,
+        limbCount: 4,
+        meanLimbContactCount: 1.5,
+        contactFlipRate: 0.16,
+        meanHingeExcursion: 1.2,
+      }),
+    );
+    const roller = walkTask.score(
+      baseState({
+        comPosition: [4, 0.3, 0],
+        comPathLength: 6.0,
+        meanUpright: 0.2,
+        meanRootAngSpeed: 5.5,
+        torsoGroundFraction: 0.75,
+        limbCount: 2,
+        meanLimbContactCount: 1.8,
+        contactFlipRate: 0.02,
+        meanHingeExcursion: 0.1,
+      }),
+    );
+    expect(walker.scalarFitness).toBeGreaterThan(roller.scalarFitness);
+  });
+
+  it('uses Distance × Gait behavior axes', () => {
+    expect(walkTask.behaviorSpace.axes[0].name).toBe('Distance');
+    expect(walkTask.behaviorSpace.axes[1].name).toBe('Gait');
   });
 });

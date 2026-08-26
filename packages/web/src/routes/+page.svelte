@@ -3,6 +3,7 @@
   import CreatureViewer from '$lib/CreatureViewer.svelte';
   import FitnessChart from '$lib/FitnessChart.svelte';
   import ArchiveHeatmap from '$lib/ArchiveHeatmap.svelte';
+  import Tip from '$lib/Tip.svelte';
   import {
     setup,
     running,
@@ -23,6 +24,34 @@
   import type { ArchiveCellSnapshot, Genotype } from '@vc/engine';
   import type { WorkerIn, WorkerOut } from '$lib/evolution.worker';
   import type { PlaybackIn, PlaybackOut } from '$lib/playback.worker';
+
+  const tips = {
+    task: 'Fitness objective. Walk/swim maximize distance; jump maximizes height; reach scores proximity to a target.',
+    encoding:
+      'How bodies are represented. Direct graph is an articulated limb tree (Sims-style). CPPN grows soft-body voxel morphology.',
+    mutation:
+      'How offspring vary. Random applies GA edits; LLM-guided proposes structural changes via the proxy; scheduled mixes macro LLM edits with micro random tweaks.',
+    crossover:
+      'How two parents combine. Subtree swaps body branches; LLM-guided asks the model to merge traits when the proxy is available.',
+    selection:
+      'Who breeds. Tournament picks higher fitness; novelty favors unfamiliar behavior even if fitness is lower (encourages diversity).',
+    algorithm:
+      'Search strategy. Generational GA replaces the whole population each gen. MAP-Elites keeps a grid of elites across behavior niches.',
+    population: 'Creatures evaluated per generation (4–64). Larger pops explore more but run slower.',
+    generations: 'How many generations to evolve before stopping (1–100).',
+    seed: 'RNG seed for reproducibility. Same seed + settings yields the same initial population and random decisions.',
+    eliteSeed:
+      'Fraction of generation 0 taken from the saved elites pool (same task + encoding). 0% = cold start; 100% = only prior elites (with replacement if the pool is small). Manage elites on the Elites page.',
+    llmProxy:
+      'Base URL of the Cloudflare worker (LLM edits, gallery, elites). Default http://127.0.0.1:8791 — run pnpm dev:worker.',
+    interactive:
+      'Pause after each generation to rate creatures 0–5 stars. Ratings blend with auto fitness before breeding (Picbreeder-style).',
+    humanBlend:
+      'Weight of your star ratings vs automatic fitness when breeding. 1.0 = ratings only; 0.0 = ignore ratings.',
+    start: 'Run evolution in the browser with the settings above.',
+    stop: 'Abort the current run. Change settings and start again to continue exploring.',
+    breed: 'Apply ratings (if any) and evolve the next generation.',
+  };
 
   let worker: Worker | null = null;
   let playbackWorker: Worker | null = null;
@@ -346,6 +375,10 @@
   async function favoriteSelected() {
     if (!$selected) return;
     try {
+      const genotype = {
+        ...$selected.genotype,
+        metadata: { ...$selected.genotype.metadata },
+      };
       const res = await fetch(`${$setup.llmBaseUrl}/api/gallery`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
@@ -355,6 +388,8 @@
           name: `gen-${$currentGeneration}-${$selected.genotype.id.slice(0, 6)}`,
           fitness: $selected.fitness.scalarFitness,
           encoding: $selected.genotype.encoding,
+          taskId: lastTaskId,
+          genotype,
         }),
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -397,103 +432,147 @@
 <div class="layout">
   <aside class="panel setup">
     <h2>Run setup</h2>
-    <label>
-      Task
-      <select bind:value={$setup.taskId} disabled={$running}>
-        <option value="walk">Walk (distance)</option>
-        <option value="jump">Jump (height)</option>
-        <option value="reach">Reach target</option>
-        <option value="swim">Swim (distance)</option>
-      </select>
-    </label>
-    <label>
-      Encoding
-      <select bind:value={$setup.encoding} disabled={$running}>
-        <option value="direct-graph">Direct graph (Sims)</option>
-        <option value="cppn">CPPN / soft-body voxels</option>
-      </select>
-    </label>
-    <label>
-      Mutation
-      <select bind:value={$setup.mutation} disabled={$running}>
-        <option value="random">Random GA</option>
-        <option value="llm-guided">LLM-guided</option>
-        <option value="scheduled">Scheduled hybrid</option>
-      </select>
-    </label>
-    <label>
-      Crossover
-      <select bind:value={$setup.crossover} disabled={$running}>
-        <option value="subtree">Subtree</option>
-        <option value="llm-guided">LLM-guided</option>
-      </select>
-    </label>
-    <label>
-      Selection
-      <select bind:value={$setup.selection} disabled={$running}>
-        <option value="tournament">Tournament</option>
-        <option value="novelty">Novelty search</option>
-      </select>
-    </label>
-    <label>
-      Algorithm
-      <select bind:value={$setup.algorithm} disabled={$running}>
-        <option value="generational">Generational GA</option>
-        <option value="map-elites">MAP-Elites</option>
-      </select>
-    </label>
-    <label>
-      Population
-      <input type="number" min="4" max="64" bind:value={$setup.populationSize} disabled={$running} />
-    </label>
-    <label>
-      Generations
-      <input type="number" min="1" max="100" bind:value={$setup.generations} disabled={$running} />
-    </label>
-    <label>
-      Seed
-      <input type="number" bind:value={$setup.seed} disabled={$running} />
-    </label>
-    <label>
-      Elite seed ({Math.round($setup.eliteFraction * 100)}%)
-      <input
-        type="range"
-        min="0"
-        max="1"
-        step="0.05"
-        bind:value={$setup.eliteFraction}
-        disabled={$running}
-      />
-    </label>
-    <label>
-      LLM proxy
-      <input type="text" bind:value={$setup.llmBaseUrl} disabled={$running} />
-    </label>
-    <label class="check">
-      <input type="checkbox" bind:checked={$setup.interactive} disabled={$running} />
-      Interactive (rate each generation)
-    </label>
-    {#if $setup.interactive}
+    <Tip text={tips.task}>
       <label>
-        Human blend ({$setup.humanBlend.toFixed(2)})
+        Task
+        <select bind:value={$setup.taskId} disabled={$running}>
+          <option value="walk">Walk (distance)</option>
+          <option value="jump">Jump (height)</option>
+          <option value="reach">Reach target</option>
+          <option value="swim">Swim (distance)</option>
+        </select>
+      </label>
+    </Tip>
+    <Tip text={tips.encoding}>
+      <label>
+        Encoding
+        <select bind:value={$setup.encoding} disabled={$running}>
+          <option value="direct-graph">Direct graph (Sims)</option>
+          <option value="cppn">CPPN / soft-body voxels</option>
+        </select>
+      </label>
+    </Tip>
+    <Tip text={tips.mutation}>
+      <label>
+        Mutation
+        <select bind:value={$setup.mutation} disabled={$running}>
+          <option value="random">Random GA</option>
+          <option value="llm-guided">LLM-guided</option>
+          <option value="scheduled">Scheduled hybrid</option>
+        </select>
+      </label>
+    </Tip>
+    <Tip text={tips.crossover}>
+      <label>
+        Crossover
+        <select bind:value={$setup.crossover} disabled={$running}>
+          <option value="subtree">Subtree</option>
+          <option value="llm-guided">LLM-guided</option>
+        </select>
+      </label>
+    </Tip>
+    <Tip text={tips.selection}>
+      <label>
+        Selection
+        <select bind:value={$setup.selection} disabled={$running}>
+          <option value="tournament">Tournament</option>
+          <option value="novelty">Novelty search</option>
+        </select>
+      </label>
+    </Tip>
+    <Tip text={tips.algorithm}>
+      <label>
+        Algorithm
+        <select bind:value={$setup.algorithm} disabled={$running}>
+          <option value="generational">Generational GA</option>
+          <option value="map-elites">MAP-Elites</option>
+        </select>
+      </label>
+    </Tip>
+    <Tip text={tips.population}>
+      <label>
+        Population
+        <input
+          type="number"
+          min="4"
+          max="64"
+          bind:value={$setup.populationSize}
+          disabled={$running}
+        />
+      </label>
+    </Tip>
+    <Tip text={tips.generations}>
+      <label>
+        Generations
+        <input
+          type="number"
+          min="1"
+          max="100"
+          bind:value={$setup.generations}
+          disabled={$running}
+        />
+      </label>
+    </Tip>
+    <Tip text={tips.seed}>
+      <label>
+        Seed
+        <input type="number" bind:value={$setup.seed} disabled={$running} />
+      </label>
+    </Tip>
+    <Tip text={tips.eliteSeed}>
+      <label>
+        Elite seed ({Math.round($setup.eliteFraction * 100)}%)
         <input
           type="range"
           min="0"
           max="1"
           step="0.05"
-          bind:value={$setup.humanBlend}
+          bind:value={$setup.eliteFraction}
+          disabled={$running}
         />
       </label>
+    </Tip>
+    <Tip text={tips.llmProxy}>
+      <label>
+        LLM proxy
+        <input type="text" bind:value={$setup.llmBaseUrl} disabled={$running} />
+      </label>
+    </Tip>
+    <Tip text={tips.interactive}>
+      <label class="check">
+        <input type="checkbox" bind:checked={$setup.interactive} disabled={$running} />
+        Interactive (rate each generation)
+      </label>
+    </Tip>
+    {#if $setup.interactive}
+      <Tip text={tips.humanBlend}>
+        <label>
+          Human blend ({$setup.humanBlend.toFixed(2)})
+          <input
+            type="range"
+            min="0"
+            max="1"
+            step="0.05"
+            bind:value={$setup.humanBlend}
+          />
+        </label>
+      </Tip>
     {/if}
 
     <div class="actions">
       {#if $running}
-        <button onclick={stopRun}>Stop</button>
+        <Tip text={tips.stop}>
+          <button type="button" onclick={stopRun}>Stop</button>
+        </Tip>
         {#if $awaitingHuman}
-          <button class="primary" onclick={breedNext}>Breed next generation</button>
+          <Tip text={tips.breed}>
+            <button type="button" class="primary" onclick={breedNext}>Breed next generation</button>
+          </Tip>
         {/if}
       {:else}
-        <button class="primary" onclick={startRun}>Start evolution</button>
+        <Tip text={tips.start}>
+          <button type="button" class="primary" onclick={startRun}>Start evolution</button>
+        </Tip>
       {/if}
     </div>
     <p class="status">{$statusMessage}</p>
@@ -616,6 +695,10 @@
     border: 1px solid var(--line);
     border-radius: 14px;
     padding: 1rem;
+  }
+  .panel.setup {
+    overflow: visible;
+    z-index: 2;
   }
   .panel h2 {
     font-family: var(--font-display);

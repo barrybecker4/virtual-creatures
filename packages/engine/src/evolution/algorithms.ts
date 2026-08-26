@@ -30,7 +30,7 @@ const DEFAULT_SPACE: BehaviorSpace = {
   binsPerDim: 10,
   axes: [
     { name: 'Distance', range: [0, 12] },
-    { name: 'Peak height', range: [0, 3] },
+    { name: 'Gait', range: [0, 0.4] },
   ],
 };
 
