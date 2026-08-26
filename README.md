@@ -18,9 +18,11 @@ pnpm install
 pnpm test                 # engine unit + physics tests
 pnpm engine:run           # headless evolution CLI
 pnpm engine:run -- --encoding cppn --mutation random --generations 6
-pnpm eval                 # strategy comparison harness
+pnpm eval                 # strategy comparison harness (Phase 8)
+pnpm eval -- --skip-llm --reps 2 --generations 6
+pnpm eval -- --task walk --threshold 2 --out eval-out
 pnpm dev                  # SvelteKit UI (http://localhost:5173)
-pnpm dev:worker           # Cloudflare Worker (http://127.0.0.1:8787)
+pnpm dev:worker           # Cloudflare Worker (http://127.0.0.1:8791)
 ```
 
 For real LLM edits (optional):
@@ -34,6 +36,26 @@ pnpm dev
 
 Without an API key the Worker returns a validated stub edit so the LLM strategy path still runs end-to-end.
 
+**Elites pool:** finished runs auto-save their best creature to D1. On the Run page, the **Elite seed** slider (default 50%) mixes that pool into generation 0 so you do not always cold-start. Manage the collection at `/elites` (view / delete / clear). Requires the worker + migrations above.
+
+## Strategy comparison
+
+```bash
+# Full suite (starts LLM strategies; run `pnpm dev:worker` for stub/real LLM on :8791)
+pnpm eval -- --reps 3 --generations 8 --population 12 --task walk --threshold 2
+
+# Offline: random + CPPN + MAP-Elites only
+pnpm eval -- --skip-llm --reps 2 --generations 6
+```
+
+Outputs under `packages/engine/eval-out/` (default; override with `--out <dir>`):
+
+- `summary.json` — per-rep finals, generations-to-threshold, diversity
+- `comparison.svg` — bar chart of mean final best (± std) vs threshold
+- `report.html` — table + chart for quick browsing
+
+Note: this worker uses **port 8791** so it does not collide with other local Wrangler apps on 8787. Point the UI “LLM proxy” field or `--llm-base-url` at `http://127.0.0.1:8791`.
+
 ## Design
 
 Everything variational is a pluggable strategy:
@@ -43,7 +65,7 @@ Everything variational is a pluggable strategy:
 - `SelectionStrategy` — `TournamentSelection`, `NoveltySearchSelection`
 - `EvolutionAlgorithm` — `SimpleGenerationalGA`, `MapElitesAlgorithm`
 
-The UI strategy dropdowns map 1:1 onto these. Check **Interactive** to pause after each generation, rate creatures 0–5 stars, and blend those ratings with auto fitness before breeding. Physics runs client-side (or Node CLI) via `@dimforge/rapier3d-compat`; Cloudflare orchestrates persistence and LLM proxying only.
+The UI strategy dropdowns map 1:1 onto these. Check **Interactive** to pause after each generation, rate creatures 0–5 stars, and blend those ratings with auto fitness before breeding. Use the **Elite seed** slider to draw a fraction of gen-0 from the persisted elites pool (auto-filled with each run’s best). Physics runs client-side (or Node CLI) via `@dimforge/rapier3d-compat`; Cloudflare orchestrates persistence and LLM proxying only.
 
 ## Phase coverage
 
@@ -57,5 +79,5 @@ The UI strategy dropdowns map 1:1 onto these. Check **Interactive** to pause aft
 | 5 LLM-guided operators | Done (proxy + fallback + scheduled) |
 | 6 MAP-Elites | Done (task behavior grids + archive heatmap) |
 | 7 Human-in-the-loop | Done (rate each generation, blend with auto fitness, DO session) |
-| 8 Eval harness | Done (`pnpm eval`) |
+| 8 Eval harness | Done (`pnpm eval` → JSON + SVG/HTML comparison) |
 | 9 Queues scale-out | Not started |

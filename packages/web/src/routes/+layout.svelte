@@ -17,6 +17,7 @@
     <a class="brand" href="/">Virtual Creatures</a>
     <nav>
       <a href="/">Run</a>
+      <a href="/elites">Elites</a>
       <a href="/gallery">Gallery</a>
     </nav>
   </header>

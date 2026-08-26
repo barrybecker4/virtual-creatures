@@ -165,7 +165,10 @@ export class LLMGuidedMutation implements MutationStrategy {
       const edit = await this.client.requestGenotypeEdit(prompt, LLMGenotypeSchema);
       return applyLLMEdit(genotype, edit, ctx);
     } catch (err) {
-      console.warn('LLM mutation failed, falling back to random mutation', err);
+      console.warn(
+        'LLM mutation failed after retries, falling back to random:',
+        err instanceof Error ? err.message : err,
+      );
       return this.fallback.mutate(genotype, ctx);
     }
   }
@@ -223,21 +226,52 @@ export class ScheduledMutation implements MutationStrategy {
 
 /** HTTP client talking to the Cloudflare Worker LLM proxy. */
 export class HttpEvolutionLLMClient implements EvolutionLLMClient {
-  constructor(private readonly baseUrl: string) {}
+  constructor(
+    private readonly baseUrl: string,
+    private readonly maxAttempts = 3,
+  ) {}
 
   async requestGenotypeEdit(
     prompt: string,
     _schema: typeof LLMGenotypeSchema,
   ): Promise<LLMGenotypeEdit> {
-    const res = await fetch(`${this.baseUrl}/api/llm/mutate`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ prompt }),
-    });
-    if (!res.ok) {
-      throw new Error(`LLM proxy error ${res.status}: ${await res.text()}`);
+    const url = `${this.baseUrl.replace(/\/$/, '')}/api/llm/mutate`;
+    let lastErr: Error | undefined;
+
+    for (let attempt = 1; attempt <= this.maxAttempts; attempt++) {
+      try {
+        const res = await fetch(url, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ prompt }),
+        });
+        if (!res.ok) {
+          const body = await res.text();
+          const retryable = res.status === 429 || res.status === 502 || res.status === 503;
+          const hint =
+            res.status === 404
+              ? ` — is vc-worker running on ${this.baseUrl}? Port 8787 is often another app; this project uses 8791.`
+              : '';
+          lastErr = new Error(`LLM proxy error ${res.status}: ${body}${hint}`);
+          if (!retryable || attempt === this.maxAttempts) throw lastErr;
+        } else {
+          const json = (await res.json()) as { edit: LLMGenotypeEdit };
+          return LLMGenotypeSchema.parse(json.edit);
+        }
+      } catch (err) {
+        if (err instanceof Error && err.message.startsWith('LLM proxy error')) {
+          lastErr = err;
+        } else {
+          lastErr = new Error(
+            `LLM proxy unreachable at ${url} (${err instanceof Error ? err.message : String(err)}). ` +
+              `Start vc-worker with \`pnpm dev:worker\` (default http://127.0.0.1:8791).`,
+          );
+        }
+        if (attempt === this.maxAttempts) throw lastErr;
+      }
+      await new Promise((r) => setTimeout(r, 80 * attempt * attempt));
     }
-    const json = (await res.json()) as { edit: LLMGenotypeEdit };
-    return LLMGenotypeSchema.parse(json.edit);
+
+    throw lastErr ?? new Error(`LLM proxy failed at ${url}`);
   }
 }

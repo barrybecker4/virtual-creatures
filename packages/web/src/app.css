@@ -76,3 +76,13 @@ input {
   border-radius: 8px;
   padding: 0.45rem 0.65rem;
 }
+
+/* Padding on text/number inputs insets the range thumb before the track end */
+input[type='range'] {
+  padding: 0;
+  border: none;
+  background: transparent;
+  border-radius: 0;
+  width: 100%;
+  accent-color: var(--accent);
+}

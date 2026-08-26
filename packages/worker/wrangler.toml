@@ -29,4 +29,9 @@ new_classes = ["EvolutionRun"]
 [vars]
 ANTHROPIC_MODEL = "claude-haiku-4-5-20251001"
 
+# Avoid clashing with other local workerd/wrangler apps that default to 8787
+[dev]
+port = 8791
+ip = "127.0.0.1"
+
 # Set secret with: wrangler secret put ANTHROPIC_API_KEY

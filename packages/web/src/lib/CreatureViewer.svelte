@@ -114,28 +114,32 @@
 
   function tick(now: number) {
     if (disposed) return;
-    const dt = lastTick ? Math.min(0.05, (now - lastTick) / 1000) : 0;
-    lastTick = now;
+    try {
+      const dt = lastTick ? Math.min(0.05, (now - lastTick) / 1000) : 0;
+      lastTick = now;
 
-    if (playing && frames && frames.length > 0) {
-      const duration = frames[frames.length - 1]!.t;
-      playbackTime += dt;
-      const loopPad = 0.35;
-      const cycle = duration + loopPad;
-      const t = cycle > 0 ? playbackTime % cycle : 0;
-      if (t <= duration) {
-        while (frameIndex < frames.length - 1 && frames[frameIndex + 1]!.t <= t) {
-          frameIndex += 1;
+      if (playing && frames && frames.length > 0) {
+        const duration = frames[frames.length - 1]!.t;
+        playbackTime += dt;
+        const loopPad = 0.35;
+        const cycle = duration + loopPad;
+        const t = cycle > 0 ? playbackTime % cycle : 0;
+        if (t <= duration) {
+          while (frameIndex < frames.length - 1 && frames[frameIndex + 1]!.t <= t) {
+            frameIndex += 1;
+          }
+          while (frameIndex > 0 && frames[frameIndex]!.t > t) {
+            frameIndex -= 1;
+          }
+          applyFrame(frames[frameIndex]!);
         }
-        while (frameIndex > 0 && frames[frameIndex]!.t > t) {
-          frameIndex -= 1;
-        }
-        applyFrame(frames[frameIndex]!);
+      } else if (controls) {
+        controls.update();
       }
-    } else if (controls) {
-      controls.update();
+      renderer?.render(scene, camera);
+    } catch (err) {
+      console.error('CreatureViewer tick failed', err);
     }
-    renderer.render(scene, camera);
     raf = requestAnimationFrame(tick);
   }
 
@@ -215,11 +219,16 @@
     };
   });
 
-  $: if (frames) {
+  let appliedFrames: SimulationFrame[] | null = null;
+
+  // Only reset when the frames *reference* changes — parent store updates
+  // (e.g. status after "Favorite") must not wipe the scene mid-playback.
+  $: if (frames !== appliedFrames) {
+    appliedFrames = frames;
     frameIndex = 0;
     playbackTime = 0;
     lastTick = 0;
-    clearMeshes();
+    if (frames) clearMeshes();
   }
 
   onDestroy(() => {

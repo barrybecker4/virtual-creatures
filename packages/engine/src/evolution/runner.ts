@@ -54,6 +54,10 @@ export interface RunConfig {
   }) => Promise<{ ratings: Record<string, number>; blend: number } | 'stop'>;
   /** Cap parallel evaluations */
   concurrency?: number;
+  /** Fraction of gen-0 drawn from `seedElites` (0–1). Default 0. */
+  eliteFraction?: number;
+  /** Prior elites to mix into the starting population. */
+  seedElites?: Genotype[];
 }
 
 export function resolveStrategies(config: RunConfig): {
@@ -68,14 +72,14 @@ export function resolveStrategies(config: RunConfig): {
   let crossover: CrossoverStrategy = subtree;
 
   if (config.mutation === 'llm-guided' || config.mutation === 'scheduled') {
-    const client = new HttpEvolutionLLMClient(config.llmBaseUrl ?? 'http://127.0.0.1:8787');
+    const client = new HttpEvolutionLLMClient(config.llmBaseUrl ?? 'http://127.0.0.1:8791');
     const llmMut = new LLMGuidedMutation(client, random);
     mutation =
       config.mutation === 'scheduled' ? new ScheduledMutation(llmMut, random) : llmMut;
   }
 
   if (config.crossover === 'llm-guided') {
-    const client = new HttpEvolutionLLMClient(config.llmBaseUrl ?? 'http://127.0.0.1:8787');
+    const client = new HttpEvolutionLLMClient(config.llmBaseUrl ?? 'http://127.0.0.1:8791');
     crossover = new LLMGuidedCrossover(client, subtree);
   }
 
@@ -136,15 +140,56 @@ export async function evaluatePopulation(
   return scored;
 }
 
+function cloneEliteSeed(elite: Genotype, rng: () => number): Genotype {
+  const clone = structuredClone(elite);
+  const originalId = elite.id;
+  return {
+    ...clone,
+    id: uuid(rng),
+    generation: 0,
+    parentIds: [originalId],
+    metadata: { ...clone.metadata, seededFromElite: true },
+  };
+}
+
+function pickEliteSlots(
+  elites: Genotype[],
+  count: number,
+  rng: () => number,
+): Genotype[] {
+  if (count <= 0 || elites.length === 0) return [];
+  const out: Genotype[] = [];
+  const pool = [...elites];
+  // Sample without replacement while the pool has unused elites
+  while (out.length < count && pool.length > 0) {
+    const idx = Math.floor(rng() * pool.length);
+    out.push(pool.splice(idx, 1)[0]!);
+  }
+  // With replacement if we still need more
+  while (out.length < count) {
+    out.push(elites[Math.floor(rng() * elites.length)]!);
+  }
+  return out;
+}
+
 export function seedPopulation(
   encoding: EncodingKind,
   n: number,
   rng: () => number,
   taskId = 'walk',
+  opts?: { eliteFraction?: number; seedElites?: Genotype[] },
 ): Genotype[] {
   const variant = taskId === 'swim' ? 'swimmer' : 'walker';
+  const fraction = Math.max(0, Math.min(1, opts?.eliteFraction ?? 0));
+  const elites = opts?.seedElites ?? [];
+  const eliteCount =
+    elites.length === 0 || fraction <= 0 ? 0 : Math.min(n, Math.round(n * fraction));
+
   const out: Genotype[] = [];
-  for (let i = 0; i < n; i++) {
+  for (const elite of pickEliteSlots(elites, eliteCount, rng)) {
+    out.push(cloneEliteSeed(elite, rng));
+  }
+  while (out.length < n) {
     out.push(
       encoding === 'cppn' ? createSeedCppn(rng, 0) : createSeedDirectGraph(rng, 0, variant),
     );
@@ -163,7 +208,10 @@ export async function runEvolution(config: RunConfig): Promise<{
   const task = getTask(config.taskId);
   const ops = resolveStrategies(config);
 
-  let genotypes = seedPopulation(config.encoding, config.populationSize, rng, config.taskId);
+  let genotypes = seedPopulation(config.encoding, config.populationSize, rng, config.taskId, {
+    eliteFraction: config.eliteFraction,
+    seedElites: config.seedElites,
+  });
   const history: FitnessResult[][] = [];
   let population: ScoredGenotype[] = [];
 

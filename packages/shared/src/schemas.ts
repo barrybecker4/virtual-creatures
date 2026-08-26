@@ -99,3 +99,31 @@ export interface GalleryItem {
   thumbnailKey?: string;
   createdAt: string;
 }
+
+export const UpsertEliteSchema = z.object({
+  taskId: z.enum(['walk', 'jump', 'reach', 'swim']),
+  encoding: z.enum(['direct-graph', 'cppn']),
+  fitness: z.number(),
+  genotype: z.object({
+    id: z.string(),
+    encoding: z.enum(['direct-graph', 'cppn']),
+    data: z.unknown(),
+    parentIds: z.array(z.string()).default([]),
+    generation: z.number().int().nonnegative().default(0),
+    metadata: z.record(z.unknown()).optional(),
+  }),
+  sourceRunId: z.string().optional(),
+});
+
+export type UpsertEliteRequest = z.infer<typeof UpsertEliteSchema>;
+
+export interface EliteItem {
+  id: string;
+  taskId: string;
+  encoding: string;
+  genotypeId: string;
+  fitness: number;
+  genotype: unknown;
+  sourceRunId?: string | null;
+  createdAt: string;
+}

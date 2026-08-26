@@ -20,7 +20,7 @@
     type ScoredGenotype,
     type RunSetup,
   } from '$lib/stores';
-  import type { ArchiveCellSnapshot } from '@vc/engine';
+  import type { ArchiveCellSnapshot, Genotype } from '@vc/engine';
   import type { WorkerIn, WorkerOut } from '$lib/evolution.worker';
   import type { PlaybackIn, PlaybackOut } from '$lib/playback.worker';
 
@@ -28,6 +28,8 @@
   let playbackWorker: Worker | null = null;
   let runSeq = 0;
   let playbackReq = 0;
+  /** Task/encoding used for the active run (for elite persist). */
+  let lastEncoding: RunSetup['encoding'] = $setup.encoding;
   let lastTaskId: RunSetup['taskId'] = $setup.taskId;
 
   function ensurePlaybackWorker() {
@@ -121,6 +123,7 @@
         selected.set(msg.best);
         if (msg.best.fitness.replay) bestReplay.set(msg.best.fitness.replay);
         statusMessage.set(`Done — best fitness ${msg.best.fitness.scalarFitness.toFixed(4)}`);
+        void persistBestElite(msg.best);
       } else if (msg.type === 'error') {
         running.set(false);
         awaitingHuman.set(false);
@@ -162,6 +165,34 @@
     bindWorker(worker, seq);
 
     lastTaskId = cfg.taskId;
+    lastEncoding = cfg.encoding;
+
+    let seedElites: Genotype[] = [];
+    let eliteNote = '';
+    if (cfg.eliteFraction > 0) {
+      try {
+        const qs = new URLSearchParams({
+          taskId: cfg.taskId,
+          encoding: cfg.encoding,
+        });
+        const res = await fetch(`${cfg.llmBaseUrl}/api/elites?${qs}`);
+        if (res.ok) {
+          const data = (await res.json()) as { items?: Array<{ genotype: Genotype }> };
+          seedElites = (data.items ?? [])
+            .map((i) => i.genotype)
+            .filter((g): g is Genotype => !!g && typeof g.id === 'string');
+          if (seedElites.length) {
+            eliteNote = ` — seeding ${Math.round(cfg.eliteFraction * 100)}% from ${seedElites.length} elites`;
+          } else {
+            eliteNote = ' — no elites yet, cold start';
+          }
+        } else {
+          eliteNote = ' — elites unavailable, cold start';
+        }
+      } catch {
+        eliteNote = ' — elites unavailable, cold start';
+      }
+    }
 
     if (cfg.interactive) {
       try {
@@ -191,6 +222,8 @@
 
     if (seq !== runSeq || !worker) return;
 
+    if (eliteNote) statusMessage.set(`Starting${eliteNote}`);
+
     const msg: WorkerIn = {
       type: 'start',
       config: {
@@ -205,9 +238,34 @@
         algorithm: cfg.algorithm,
         llmBaseUrl: cfg.llmBaseUrl,
         interactive: cfg.interactive,
+        eliteFraction: cfg.eliteFraction,
+        seedElites,
       },
     };
     worker.postMessage(msg);
+  }
+
+  async function persistBestElite(best: ScoredGenotype) {
+    try {
+      const genotype = {
+        ...best.genotype,
+        // Drop bulky replay metadata if any leaked onto genotype
+        metadata: { ...best.genotype.metadata },
+      };
+      await fetch(`${$setup.llmBaseUrl}/api/elites`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          taskId: lastTaskId,
+          encoding: lastEncoding,
+          fitness: best.fitness.scalarFitness,
+          genotype,
+          sourceRunId: $cloudRunId ?? undefined,
+        }),
+      });
+    } catch {
+      /* fail soft — run results still show locally */
+    }
   }
 
   function stopRun() {
@@ -288,28 +346,39 @@
   async function favoriteSelected() {
     if (!$selected) return;
     try {
-      await fetch(`${$setup.llmBaseUrl}/api/gallery`, {
+      const res = await fetch(`${$setup.llmBaseUrl}/api/gallery`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({
-          runId: 'local',
+          runId: $cloudRunId ?? 'local',
           genotypeId: $selected.genotype.id,
           name: `gen-${$currentGeneration}-${$selected.genotype.id.slice(0, 6)}`,
           fitness: $selected.fitness.scalarFitness,
           encoding: $selected.genotype.encoding,
         }),
       });
-      statusMessage.set('Favorited to gallery');
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      statusMessage.set(
+        $running
+          ? `Favorited ${$selected.genotype.id.slice(0, 8)} — run still in progress`
+          : `Favorited ${$selected.genotype.id.slice(0, 8)} to gallery`,
+      );
     } catch {
       statusMessage.set('Gallery save failed (is the worker running?)');
     }
   }
 
   onDestroy(() => {
+    // Tear down workers when leaving the Run page; clear flags so Start works again
     worker?.terminate();
     worker = null;
     playbackWorker?.terminate();
     playbackWorker = null;
+    if ($running) {
+      running.set(false);
+      awaitingHuman.set(false);
+      statusMessage.set('Left Run page — evolution stopped. Start again to continue.');
+    }
   });
 
   $: rankedPopulation = [...$population].sort(
@@ -384,6 +453,17 @@
     <label>
       Seed
       <input type="number" bind:value={$setup.seed} disabled={$running} />
+    </label>
+    <label>
+      Elite seed ({Math.round($setup.eliteFraction * 100)}%)
+      <input
+        type="range"
+        min="0"
+        max="1"
+        step="0.05"
+        bind:value={$setup.eliteFraction}
+        disabled={$running}
+      />
     </label>
     <label>
       LLM proxy
@@ -484,7 +564,7 @@
           null,
           2,
         )}</pre>
-      <button onclick={favoriteSelected}>Favorite to gallery</button>
+      <button type="button" onclick={favoriteSelected}>Favorite to gallery</button>
     {:else}
       <p class="muted">Select a creature from the population.</p>
     {/if}

@@ -14,6 +14,8 @@ export interface RunSetup {
   llmBaseUrl: string;
   interactive: boolean;
   humanBlend: number;
+  /** Fraction of gen-0 drawn from persisted elites (0–1). */
+  eliteFraction: number;
 }
 
 export interface ReasoningEntry {
@@ -43,9 +45,10 @@ export const setup = writable<RunSetup>({
   populationSize: 10,
   generations: 8,
   seed: 42,
-  llmBaseUrl: 'http://127.0.0.1:8787',
+  llmBaseUrl: 'http://127.0.0.1:8791',
   interactive: false,
   humanBlend: 1,
+  eliteFraction: 0.5,
 });
 
 export const running = writable(false);

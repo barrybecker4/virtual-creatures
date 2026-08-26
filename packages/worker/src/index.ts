@@ -1,4 +1,4 @@
-import { LLMGenotypeSchema, RateRunSchema } from '@vc/shared';
+import { LLMGenotypeSchema, RateRunSchema, UpsertEliteSchema } from '@vc/shared';
 
 export interface Env {
   DB: D1Database;
@@ -371,6 +371,115 @@ export default {
           .bind(id, body.runId, body.genotypeId, body.name, body.fitness, body.encoding)
           .run();
         return json({ id }, 201);
+      }
+
+      if (path === '/api/elites' && request.method === 'GET') {
+        const taskId = url.searchParams.get('taskId');
+        const encoding = url.searchParams.get('encoding');
+        let query =
+          `SELECT id, task_id as taskId, encoding, genotype_id as genotypeId, fitness,
+                  genotype_json as genotypeJson, source_run_id as sourceRunId, created_at as createdAt
+           FROM elites`;
+        const binds: string[] = [];
+        const where: string[] = [];
+        if (taskId) {
+          where.push('task_id = ?');
+          binds.push(taskId);
+        }
+        if (encoding) {
+          where.push('encoding = ?');
+          binds.push(encoding);
+        }
+        if (where.length) query += ` WHERE ${where.join(' AND ')}`;
+        query += ' ORDER BY fitness DESC LIMIT 200';
+
+        const stmt = env.DB.prepare(query);
+        const { results } = binds.length
+          ? await stmt.bind(...binds).all()
+          : await stmt.all();
+
+        const items = (results ?? []).map((row) => {
+          const r = row as Record<string, unknown>;
+          let genotype: unknown = null;
+          try {
+            genotype = JSON.parse(String(r.genotypeJson ?? 'null'));
+          } catch {
+            genotype = null;
+          }
+          return {
+            id: r.id,
+            taskId: r.taskId,
+            encoding: r.encoding,
+            genotypeId: r.genotypeId,
+            fitness: r.fitness,
+            genotype,
+            sourceRunId: r.sourceRunId,
+            createdAt: r.createdAt,
+          };
+        });
+        return json({ items });
+      }
+
+      if (path === '/api/elites' && request.method === 'POST') {
+        let body: ReturnType<typeof UpsertEliteSchema.parse>;
+        try {
+          body = UpsertEliteSchema.parse(await request.json());
+        } catch (err) {
+          return json({ error: 'invalid elite payload', detail: String(err) }, 400);
+        }
+
+        const id = crypto.randomUUID();
+        await env.DB.prepare(
+          `INSERT INTO elites (id, task_id, encoding, genotype_id, fitness, genotype_json, source_run_id)
+           VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        )
+          .bind(
+            id,
+            body.taskId,
+            body.encoding,
+            body.genotype.id,
+            body.fitness,
+            JSON.stringify(body.genotype),
+            body.sourceRunId ?? null,
+          )
+          .run();
+
+        // Keep at most 50 per (taskId, encoding); evict lowest fitness
+        const { results: overflow } = await env.DB.prepare(
+          `SELECT id FROM elites
+           WHERE task_id = ? AND encoding = ?
+           ORDER BY fitness DESC, created_at DESC
+           LIMIT -1 OFFSET 50`,
+        )
+          .bind(body.taskId, body.encoding)
+          .all();
+
+        for (const row of overflow ?? []) {
+          const rid = (row as { id: string }).id;
+          await env.DB.prepare(`DELETE FROM elites WHERE id = ?`).bind(rid).run();
+        }
+
+        return json({ id }, 201);
+      }
+
+      if (path === '/api/elites' && request.method === 'DELETE') {
+        const taskId = url.searchParams.get('taskId');
+        const encoding = url.searchParams.get('encoding');
+        if (!taskId || !encoding) {
+          return json({ error: 'taskId and encoding query params required' }, 400);
+        }
+        await env.DB.prepare(`DELETE FROM elites WHERE task_id = ? AND encoding = ?`)
+          .bind(taskId, encoding)
+          .run();
+        return json({ ok: true });
+      }
+
+      const eliteMatch = path.match(/^\/api\/elites\/([^/]+)$/);
+      if (eliteMatch && request.method === 'DELETE') {
+        const id = eliteMatch[1]!;
+        const result = await env.DB.prepare(`DELETE FROM elites WHERE id = ?`).bind(id).run();
+        if (!result.meta.changes) return json({ error: 'not found' }, 404);
+        return json({ ok: true });
       }
 
       return json({ error: 'not found' }, 404);
