@@ -129,7 +129,6 @@ export async function evaluatePopulation(
     );
     const withReplay = await evaluateGenotype(best.genotype, taskId, {
       recordReplay: true,
-      maxSteps: 600,
     });
     best.fitness = withReplay;
   }
@@ -201,6 +200,7 @@ export async function runEvolution(config: RunConfig): Promise<{
       generation: gen,
       populationHistory: history,
       taskDescription: task.description,
+      taskId: config.taskId,
       rng,
     };
     genotypes = await ops.algorithm.runGeneration(population, ops, ctx);

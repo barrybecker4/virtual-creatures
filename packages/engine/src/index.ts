@@ -1,6 +1,18 @@
 export type * from './types.js';
 export { createRng, uuid } from './util/rng.js';
-export { createSeedDirectGraph, createSeedSwimmer, createSeedWalker, asDirectGraph } from './encodings/directGraph.js';
+export {
+  createSeedDirectGraph,
+  createSeedSwimmer,
+  createSeedWalker,
+  createSeedQuadruped,
+  createSeedCrawler,
+  createSeedTailSwimmer,
+  createSeedDualPaddleSwimmer,
+  createWalkSeed,
+  createSwimSeed,
+  createImmigrantSeed,
+  asDirectGraph,
+} from './encodings/directGraph.js';
 export { createSeedCppn, asCppn, evaluateCppn } from './encodings/cppn.js';
 export { decode, decodeDirectGraph, decodeCppn } from './encodings/decode.js';
 export { simulate, evaluateGenotype, initRapier } from './simulation/simulate.js';

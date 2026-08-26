@@ -1,0 +1,136 @@
+import { describe, expect, it } from 'vitest';
+import {
+  asDirectGraph,
+  createImmigrantSeed,
+  createSeedCrawler,
+  createSeedDualPaddleSwimmer,
+  createSeedQuadruped,
+  createSeedSwimmer,
+  createSeedTailSwimmer,
+  createSeedWalker,
+  createSwimSeed,
+  createWalkSeed,
+  listNodeIds,
+} from '../encodings/directGraph.js';
+import { SimpleGenerationalGA } from '../evolution/algorithms.js';
+import { RandomMutation } from '../operators/randomMutation.js';
+import { SubtreeCrossover } from '../operators/subtreeCrossover.js';
+import { TournamentSelection } from '../operators/selection.js';
+import { motorCommand } from '../simulation/tasks.js';
+import { evaluateGenotype, initRapier } from '../simulation/simulate.js';
+import { createRng } from '../util/rng.js';
+import type { EvolutionContext, ScoredGenotype } from '../types.js';
+
+function ctx(seed = 1, generation = 0): EvolutionContext {
+  return {
+    runId: 'test',
+    generation,
+    populationHistory: [],
+    taskDescription: 'walk',
+    taskId: 'walk',
+    rng: createRng(seed),
+  };
+}
+
+describe('seed bank diversity', () => {
+  it('provides at least 3 distinct walk morphologies', () => {
+    const templates = [
+      createSeedWalker(createRng(1)).metadata?.seedTemplate,
+      createSeedQuadruped(createRng(2)).metadata?.seedTemplate,
+      createSeedCrawler(createRng(3)).metadata?.seedTemplate,
+    ];
+    expect(new Set(templates).size).toBe(3);
+    expect(listNodeIds(asDirectGraph(createSeedQuadruped(createRng(2)))).length).toBe(5);
+    expect(listNodeIds(asDirectGraph(createSeedCrawler(createRng(3)))).length).toBe(5);
+  });
+
+  it('provides at least 3 distinct swim morphologies', () => {
+    const templates = [
+      createSeedSwimmer(createRng(1)).metadata?.seedTemplate,
+      createSeedTailSwimmer(createRng(2)).metadata?.seedTemplate,
+      createSeedDualPaddleSwimmer(createRng(3)).metadata?.seedTemplate,
+    ];
+    expect(new Set(templates).size).toBe(3);
+    const counts = [
+      listNodeIds(asDirectGraph(createSeedSwimmer(createRng(1)))).length,
+      listNodeIds(asDirectGraph(createSeedTailSwimmer(createRng(2)))).length,
+      listNodeIds(asDirectGraph(createSeedDualPaddleSwimmer(createRng(3)))).length,
+    ];
+    expect(new Set(counts).size).toBeGreaterThanOrEqual(2);
+  });
+
+  it('createWalkSeed / createSwimSeed cycle templates', () => {
+    const rng = createRng(99);
+    const walkTags = new Set(
+      Array.from({ length: 12 }, () => createWalkSeed(rng).metadata?.seedTemplate),
+    );
+    const swimTags = new Set(
+      Array.from({ length: 16 }, () => createSwimSeed(rng).metadata?.seedTemplate),
+    );
+    expect(walkTags.size).toBeGreaterThanOrEqual(2);
+    expect(swimTags.size).toBeGreaterThanOrEqual(2);
+  });
+});
+
+describe('gated oscillators', () => {
+  it('dutyCycle 0.5 is near-zero for a portion of the cycle', () => {
+    const neurons = [
+      { kind: 'oscillator' as const, frequency: 1, phase: 0, amplitude: 1, dutyCycle: 0.5 },
+      { kind: 'motor' as const, weight: 1 },
+    ];
+    const samples = Array.from({ length: 40 }, (_, i) => motorCommand(neurons, i / 40, 0));
+    const active = samples.filter((v) => Math.abs(v) > 0.05).length;
+    const idle = samples.filter((v) => Math.abs(v) <= 0.05).length;
+    expect(idle).toBeGreaterThan(5);
+    expect(active).toBeGreaterThan(5);
+  });
+
+  it('dutyCycle 1 stays continuous', () => {
+    const neurons = [
+      { kind: 'oscillator' as const, frequency: 1, phase: 0, amplitude: 1, dutyCycle: 1 },
+      { kind: 'motor' as const, weight: 1 },
+    ];
+    // At t where sin is clearly nonzero
+    expect(Math.abs(motorCommand(neurons, 0.25, 0))).toBeGreaterThan(0.5);
+  });
+});
+
+describe('generational immigrants', () => {
+  it('injects immigrants marked in metadata', async () => {
+    const rng = createRng(5);
+    const pop: ScoredGenotype[] = Array.from({ length: 8 }, (_, i) => {
+      const g = createSeedWalker(createRng(10 + i));
+      return {
+        genotype: g,
+        fitness: { genotypeId: g.id, scalarFitness: i },
+      };
+    });
+    const ga = new SimpleGenerationalGA(0.5, 2, 0.15);
+    const next = await ga.runGeneration(
+      pop,
+      {
+        mutation: new RandomMutation(),
+        crossover: new SubtreeCrossover(),
+        selection: new TournamentSelection(2),
+      },
+      ctx(5, 0),
+    );
+    expect(next).toHaveLength(8);
+    const immigrants = next.filter((g) => g.metadata?.immigrant === true);
+    expect(immigrants.length).toBeGreaterThanOrEqual(1);
+    expect(createImmigrantSeed(rng, 'walk', 1).metadata?.immigrant).toBe(true);
+  });
+});
+
+describe('swim episode length', () => {
+  it('default swim evaluation allows longer travel than a short episode', async () => {
+    await initRapier();
+    const g = createSeedSwimmer(createRng(3));
+    const short = await evaluateGenotype(g, 'swim', { maxSteps: 360 });
+    const long = await evaluateGenotype(g, 'swim'); // default 900 for water
+    expect(Number.isFinite(long.scalarFitness)).toBe(true);
+    expect((long.raw?.distance ?? 0) as number).toBeGreaterThanOrEqual(
+      (short.raw?.distance ?? 0) as number,
+    );
+  }, 60_000);
+});

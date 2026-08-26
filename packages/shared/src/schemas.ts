@@ -19,6 +19,7 @@ export const LLMBodyNodeSchema = z.object({
         phase: z.number().optional(),
         amplitude: z.number().optional(),
         weight: z.number().optional(),
+        dutyCycle: z.number().min(0.15).max(1).optional(),
       }),
     )
     .optional(),

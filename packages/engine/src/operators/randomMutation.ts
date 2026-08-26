@@ -12,27 +12,33 @@ function perturb(v: number, scale: number, rng: () => number): number {
   return v + (rng() * 2 - 1) * scale;
 }
 
+/** Cool mutation magnitude over generations (annealing-style exploration → fine-tune). */
+function mutationScale(generation: number): number {
+  return Math.max(0.35, 1 - generation / 40);
+}
+
 function mutateDirectGraph(genotype: Genotype, ctx: EvolutionContext): Genotype {
   const data = cloneDirectGraphData(asDirectGraph(genotype));
   const ids = listNodeIds(data);
   const op = Math.floor(ctx.rng() * 5);
+  const s = mutationScale(ctx.generation);
 
   if (op === 0 && ids.length > 0) {
     // Resize a random node
     const id = pick(ids, ctx.rng);
     const node = data.nodes[id]!;
     node.dimensions = [
-      clamp(perturb(node.dimensions[0], 0.08, ctx.rng), 0.05, 1.2),
-      clamp(perturb(node.dimensions[1], 0.08, ctx.rng), 0.05, 1.5),
-      clamp(perturb(node.dimensions[2], 0.08, ctx.rng), 0.05, 1.2),
+      clamp(perturb(node.dimensions[0], 0.08 * s, ctx.rng), 0.05, 1.2),
+      clamp(perturb(node.dimensions[1], 0.08 * s, ctx.rng), 0.05, 1.5),
+      clamp(perturb(node.dimensions[2], 0.08 * s, ctx.rng), 0.05, 1.2),
     ];
   } else if (op === 1 && ids.length > 0) {
     // Tweak joint limits / axis
     const id = pick(ids, ctx.rng);
     const node = data.nodes[id]!;
     node.joint.limits = [
-      clamp(perturb(node.joint.limits[0], 0.2, ctx.rng), -1.5, 0),
-      clamp(perturb(node.joint.limits[1], 0.2, ctx.rng), 0, 1.5),
+      clamp(perturb(node.joint.limits[0], 0.2 * s, ctx.rng), -1.5, 0),
+      clamp(perturb(node.joint.limits[1], 0.2 * s, ctx.rng), 0, 1.5),
     ];
     if (ctx.rng() < 0.3) {
       const axes: Array<[number, number, number]> = [
@@ -47,11 +53,17 @@ function mutateDirectGraph(genotype: Genotype, ctx: EvolutionContext): Genotype 
     const id = pick(ids, ctx.rng);
     const node = data.nodes[id]!;
     for (const n of node.neurons) {
-      if (n.frequency !== undefined) n.frequency = clamp(perturb(n.frequency, 0.15, ctx.rng), 0.2, 1.6);
-      if (n.phase !== undefined) n.phase = (n.phase + (ctx.rng() * 2 - 1) * 0.4) % (Math.PI * 2);
+      if (n.frequency !== undefined)
+        n.frequency = clamp(perturb(n.frequency, 0.15 * s, ctx.rng), 0.2, 1.6);
+      if (n.phase !== undefined) n.phase = (n.phase + (ctx.rng() * 2 - 1) * 0.4 * s) % (Math.PI * 2);
       if (n.amplitude !== undefined)
-        n.amplitude = clamp(perturb(n.amplitude, 0.15, ctx.rng), 0.05, 1.5);
-      if (n.weight !== undefined) n.weight = clamp(perturb(n.weight, 0.15, ctx.rng), 0.05, 2);
+        n.amplitude = clamp(perturb(n.amplitude, 0.15 * s, ctx.rng), 0.05, 1.5);
+      if (n.weight !== undefined) n.weight = clamp(perturb(n.weight, 0.15 * s, ctx.rng), 0.05, 2);
+      if (n.dutyCycle !== undefined) {
+        n.dutyCycle = clamp(perturb(n.dutyCycle, 0.12 * s, ctx.rng), 0.15, 1);
+      } else if (n.kind === 'oscillator' && ctx.rng() < 0.35) {
+        n.dutyCycle = clamp(0.4 + ctx.rng() * 0.5, 0.15, 1);
+      }
     }
   } else if (op === 3 && ids.length < 16) {
     // Add a limb
@@ -81,6 +93,7 @@ function mutateDirectGraph(genotype: Genotype, ctx: EvolutionContext): Genotype 
           frequency: 0.4 + ctx.rng() * 0.8,
           phase: ctx.rng() * Math.PI * 2,
           amplitude: 0.4 + ctx.rng() * 0.4,
+          dutyCycle: 0.4 + ctx.rng() * 0.45,
         },
         { kind: 'motor', weight: 0.5 + ctx.rng() * 0.5 },
       ],
@@ -126,10 +139,11 @@ function mutateDirectGraph(genotype: Genotype, ctx: EvolutionContext): Genotype 
 function mutateCppn(genotype: Genotype, ctx: EvolutionContext): Genotype {
   const data = structuredClone(asCppn(genotype));
   const op = Math.floor(ctx.rng() * 4);
+  const s = mutationScale(ctx.generation);
 
   if (op === 0 && data.connections.length) {
     const c = pick(data.connections, ctx.rng);
-    c.weight = clamp(c.weight + (ctx.rng() * 2 - 1) * 0.5, -3, 3);
+    c.weight = clamp(c.weight + (ctx.rng() * 2 - 1) * 0.5 * s, -3, 3);
   } else if (op === 1 && data.connections.length) {
     const c = pick(data.connections, ctx.rng);
     c.enabled = !c.enabled;

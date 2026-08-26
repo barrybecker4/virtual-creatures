@@ -145,7 +145,7 @@ export const swimTask: TaskDefinition = {
   behaviorSpace: {
     binsPerDim: 10,
     axes: [
-      { name: 'Distance', range: [0, 12] },
+      { name: 'Distance', range: [0, 18] },
       { name: 'Depth (y)', range: [0, 2.5] },
     ],
   },
@@ -199,6 +199,7 @@ export function getTask(id: string): TaskDefinition {
 /**
  * Oscillator → hinge command in [-1, 1].
  * Mapped onto joint limits by the simulator (position servo, not raw torque).
+ * Optional dutyCycle gates the sine wave so drive is intermittent (steps / paddle strokes).
  */
 export function motorCommand(
   neurons: Phenotype['controller']['joints'][0]['neurons'],
@@ -211,7 +212,13 @@ export function motorCommand(
     if (n.kind === 'oscillator') {
       const freq = Math.min(1.6, Math.max(0.15, n.frequency ?? 0.7));
       const amp = Math.min(1, Math.max(0.05, n.amplitude ?? 0.6));
-      osc += amp * Math.sin(2 * Math.PI * freq * t + (n.phase ?? 0));
+      const phase = n.phase ?? 0;
+      const s = Math.sin(2 * Math.PI * freq * t + phase);
+      const duty = Math.min(1, Math.max(0.15, n.dutyCycle ?? 1));
+      // Gate when sine is above threshold implied by duty (duty=1 → always on)
+      const thresh = 1 - 2 * duty;
+      const gated = duty >= 0.999 || s > thresh ? s : 0;
+      osc += amp * gated;
     } else if (n.kind === 'sensor') {
       osc += (n.weight ?? 0.15) * Math.tanh(sensorY);
     } else if (n.kind === 'motor') {
@@ -232,7 +239,12 @@ export function motorVelocity(
     if (n.kind === 'oscillator') {
       const freq = Math.min(1.6, Math.max(0.15, n.frequency ?? 0.7));
       const amp = Math.min(1, Math.max(0.05, n.amplitude ?? 0.6));
-      vel += amp * 2 * Math.PI * freq * Math.cos(2 * Math.PI * freq * t + (n.phase ?? 0));
+      const phase = n.phase ?? 0;
+      const s = Math.sin(2 * Math.PI * freq * t + phase);
+      const duty = Math.min(1, Math.max(0.15, n.dutyCycle ?? 1));
+      const thresh = 1 - 2 * duty;
+      if (duty < 0.999 && s <= thresh) continue;
+      vel += amp * 2 * Math.PI * freq * Math.cos(2 * Math.PI * freq * t + phase);
     } else if (n.kind === 'motor') {
       motorW = n.weight ?? 1;
     }

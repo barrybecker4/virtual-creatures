@@ -105,9 +105,10 @@ export function applyLLMEdit(
           phase: x.phase,
           amplitude: x.amplitude,
           weight: x.weight,
+          dutyCycle: 'dutyCycle' in x ? (x as { dutyCycle?: number }).dutyCycle : undefined,
         })) ??
         existing?.neurons ?? [
-          { kind: 'oscillator', frequency: 1, phase: 0, amplitude: 0.5 },
+          { kind: 'oscillator', frequency: 1, phase: 0, amplitude: 0.5, dutyCycle: 0.55 },
           { kind: 'motor', weight: 0.7 },
         ],
     };

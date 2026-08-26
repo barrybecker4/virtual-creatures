@@ -204,10 +204,10 @@ function maxJointAnchorError(handles: BodyHandle[]): number {
 export async function simulate(opts: SimulateOptions): Promise<FitnessResult> {
   await initRapier();
 
-  const maxSteps = opts.maxSteps ?? 600;
   const dt = opts.dt ?? 1 / 60;
   const replayStride = opts.replayStride ?? 2;
   const water = opts.task.environment === 'water';
+  const maxSteps = opts.maxSteps ?? (water ? 900 : 600);
 
   const world = new RAPIER.World({ x: 0, y: -9.81, z: 0 });
   world.timestep = dt;

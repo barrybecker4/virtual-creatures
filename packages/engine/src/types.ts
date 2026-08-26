@@ -18,6 +18,8 @@ export interface NeuronSpec {
   phase?: number;
   amplitude?: number;
   weight?: number;
+  /** Fraction of the cycle the oscillator drives (0.15–1). Default 1 = continuous. */
+  dutyCycle?: number;
   sensorAxis?: 'x' | 'y' | 'z';
 }
 
@@ -134,6 +136,8 @@ export interface EvolutionContext {
   generation: number;
   populationHistory: FitnessResult[][];
   taskDescription: string;
+  /** Task id for immigrant seeding (walk / swim / …). */
+  taskId?: string;
   rng: () => number;
 }
 
