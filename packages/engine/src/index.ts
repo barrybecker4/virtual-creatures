@@ -26,7 +26,7 @@ export type { HumanRatings } from './operators/humanFitness.js';
 export { SimpleGenerationalGA, MapElitesAlgorithm } from './evolution/algorithms.js';
 export type { ArchiveSnapshot, ArchiveCellSnapshot } from './evolution/algorithms.js';
 export { runEvolution, evaluatePopulation, seedPopulation, resolveStrategies } from './evolution/runner.js';
-export type { RunConfig } from './evolution/runner.js';
+export type { RunConfig, EvolutionResumeState } from './evolution/runner.js';
 export {
   LLMGuidedMutation,
   LLMGuidedCrossover,

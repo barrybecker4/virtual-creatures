@@ -1,12 +1,17 @@
+/** Mulberry32 PRNG with optional state snapshot for run resume. */
+export type RngFn = (() => number) & { getState: () => number };
+
 /** Mulberry32 seeded PRNG — deterministic, inject into EvolutionContext. */
-export function createRng(seed: number): () => number {
+export function createRng(seed: number): RngFn {
   let t = seed >>> 0;
-  return () => {
+  const rng = (() => {
     t += 0x6d2b79f5;
     let r = Math.imul(t ^ (t >>> 15), 1 | t);
     r ^= r + Math.imul(r ^ (r >>> 7), 61 | r);
     return ((r ^ (r >>> 14)) >>> 0) / 4294967296;
-  };
+  }) as RngFn;
+  rng.getState = () => t;
+  return rng;
 }
 
 export function uuid(rng: () => number): string {

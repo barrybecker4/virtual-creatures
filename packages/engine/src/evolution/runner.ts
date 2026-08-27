@@ -26,6 +26,26 @@ import {
   ScheduledMutation,
 } from '../llm/llmGuided.js';
 
+/** Engine state needed to continue a run after sleep / page reload. */
+export interface EvolutionResumeState {
+  runId: string;
+  /** Next generation index to evaluate (0-based). */
+  nextGeneration: number;
+  /** Unevaluated genotypes for `nextGeneration` (after breeding). */
+  genotypes: Genotype[];
+  populationHistory: FitnessResult[][];
+  archive?: ArchiveSnapshot;
+  rngState: number;
+  /**
+   * Interactive pause: last scored population awaiting ratings.
+   * When set, `genotypes` may be empty until after breed.
+   */
+  awaitingHuman?: {
+    completedGeneration: number;
+    population: ScoredGenotype[];
+  };
+}
+
 export interface RunConfig {
   runId?: string;
   taskId: string;
@@ -52,12 +72,19 @@ export interface RunConfig {
     generation: number;
     population: ScoredGenotype[];
   }) => Promise<{ ratings: Record<string, number>; blend: number } | 'stop'>;
+  /**
+   * Called after breeding produces the next genotypes (or when pausing for human).
+   * Persist this to resume after sleep / tab discard.
+   */
+  onCheckpoint?: (state: EvolutionResumeState) => void | Promise<void>;
   /** Cap parallel evaluations */
   concurrency?: number;
   /** Fraction of gen-0 drawn from `seedElites` (0–1). Default 0. */
   eliteFraction?: number;
   /** Prior elites to mix into the starting population. */
   seedElites?: Genotype[];
+  /** Continue from a prior checkpoint instead of seeding gen 0. */
+  resumeFrom?: EvolutionResumeState;
 }
 
 export function resolveStrategies(config: RunConfig): {
@@ -194,31 +221,99 @@ export function seedPopulation(
   return out;
 }
 
+function stripReplay(fitness: FitnessResult): FitnessResult {
+  return { ...fitness, replay: undefined };
+}
+
+function slimPopulation(population: ScoredGenotype[]): ScoredGenotype[] {
+  return population.map((p) => ({
+    ...p,
+    fitness: stripReplay(p.fitness),
+  }));
+}
+
+function rngStateOf(rng: ReturnType<typeof createRng>): number {
+  return rng.getState();
+}
+
 export async function runEvolution(config: RunConfig): Promise<{
   runId: string;
   history: FitnessResult[][];
   finalPopulation: ScoredGenotype[];
   best: ScoredGenotype;
 }> {
-  const rng = createRng(config.seed ?? 42);
-  const runId = config.runId ?? uuid(rng);
+  const resume = config.resumeFrom;
+  const rng = createRng(resume?.rngState ?? config.seed ?? 42);
+  const runId = resume?.runId ?? config.runId ?? uuid(rng);
   const task = getTask(config.taskId);
   const ops = resolveStrategies(config);
 
-  let genotypes = seedPopulation(config.encoding, config.populationSize, rng, config.taskId, {
-    eliteFraction: config.eliteFraction,
-    seedElites: config.seedElites,
-  });
-  const history: FitnessResult[][] = [];
-  let population: ScoredGenotype[] = [];
+  if (ops.algorithm instanceof MapElitesAlgorithm && resume?.archive) {
+    ops.algorithm.loadSnapshot(resume.archive);
+  }
 
-  for (let gen = 0; gen < config.generations; gen++) {
+  let genotypes: Genotype[] = resume
+    ? [...(resume.genotypes ?? [])]
+    : seedPopulation(config.encoding, config.populationSize, rng, config.taskId, {
+        eliteFraction: config.eliteFraction,
+        seedElites: config.seedElites,
+      });
+  const history: FitnessResult[][] = resume?.populationHistory
+    ? resume.populationHistory.map((gen) => gen.map(stripReplay))
+    : [];
+  let population: ScoredGenotype[] = [];
+  let startGen = resume?.nextGeneration ?? 0;
+
+  const emitCheckpoint = async (state: EvolutionResumeState) => {
+    await config.onCheckpoint?.(state);
+  };
+
+  // Interactive resume: wait for ratings, then breed before evaluating next gen
+  if (resume?.awaitingHuman) {
+    population = slimPopulation(resume.awaitingHuman.population);
+    const completedGen = resume.awaitingHuman.completedGeneration;
+    const decision = await config.onAwaitHuman?.({
+      generation: completedGen,
+      population,
+    });
+    if (!decision || decision === 'stop') {
+      const best = population.reduce((a, b) =>
+        a.fitness.scalarFitness >= b.fitness.scalarFitness ? a : b,
+      );
+      return { runId, history, finalPopulation: population, best };
+    }
+    population = applyHumanRatings(population, decision.ratings, decision.blend);
+    const ctx: EvolutionContext = {
+      runId,
+      generation: completedGen,
+      populationHistory: history,
+      taskDescription: task.description,
+      taskId: config.taskId,
+      rng,
+    };
+    genotypes = await ops.algorithm.runGeneration(population, ops, ctx);
+    startGen = completedGen + 1;
+    let archive: ArchiveSnapshot | undefined;
+    if (ops.algorithm instanceof MapElitesAlgorithm) {
+      archive = ops.algorithm.snapshot();
+    }
+    await emitCheckpoint({
+      runId,
+      nextGeneration: startGen,
+      genotypes,
+      populationHistory: history,
+      archive,
+      rngState: rngStateOf(rng),
+    });
+  }
+
+  for (let gen = startGen; gen < config.generations; gen++) {
     population = await evaluatePopulation(genotypes, config.taskId, {
       concurrency: config.concurrency ?? 4,
       recordBestReplay:
         !!config.recordBestReplay && (config.interactive || gen === config.generations - 1),
     });
-    history.push(population.map((p) => ({ ...p.fitness, replay: undefined })));
+    history.push(population.map((p) => stripReplay(p.fitness)));
 
     const best = population.reduce((a, b) =>
       a.fitness.scalarFitness >= b.fitness.scalarFitness ? a : b,
@@ -235,6 +330,18 @@ export async function runEvolution(config: RunConfig): Promise<{
     if (gen === config.generations - 1) break;
 
     if (config.interactive) {
+      await emitCheckpoint({
+        runId,
+        nextGeneration: gen + 1,
+        genotypes: [],
+        populationHistory: history,
+        archive,
+        rngState: rngStateOf(rng),
+        awaitingHuman: {
+          completedGeneration: gen,
+          population: slimPopulation(population),
+        },
+      });
       const decision = await config.onAwaitHuman?.({ generation: gen, population });
       if (!decision || decision === 'stop') break;
       population = applyHumanRatings(population, decision.ratings, decision.blend);
@@ -249,10 +356,22 @@ export async function runEvolution(config: RunConfig): Promise<{
       rng,
     };
     genotypes = await ops.algorithm.runGeneration(population, ops, ctx);
+
+    if (ops.algorithm instanceof MapElitesAlgorithm) {
+      archive = ops.algorithm.snapshot();
+    }
+    await emitCheckpoint({
+      runId,
+      nextGeneration: gen + 1,
+      genotypes,
+      populationHistory: history,
+      archive,
+      rngState: rngStateOf(rng),
+    });
   }
 
   // Ensure last gen has replay if requested
-  if (config.recordBestReplay) {
+  if (config.recordBestReplay && population.length) {
     const best = population.reduce((a, b) =>
       a.fitness.scalarFitness >= b.fitness.scalarFitness ? a : b,
     );

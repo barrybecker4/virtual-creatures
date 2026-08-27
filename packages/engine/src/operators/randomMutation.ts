@@ -208,20 +208,24 @@ function addTwoSegmentLeg(data: DirectGraphData, ctx: EvolutionContext, walkBias
   const parent = data.nodes[parentId]!;
   const thighId = uuid(ctx.rng);
   const shinId = uuid(ctx.rng);
-  const axis = walkBias
+  const axis: [number, number, number] = walkBias
     ? walkSwingAxis(ctx.rng)
     : pick(
         [
           [1, 0, 0],
           [0, 0, 1],
-        ],
+        ] as [number, number, number][],
         ctx.rng,
       );
   const phase = ctx.rng() * Math.PI * 2;
   const thigh: BodyNode = {
     id: thighId,
     shape: 'capsule',
-    dimensions: [0.1 + ctx.rng() * 0.08, 0.22 + ctx.rng() * 0.18, 0.1 + ctx.rng() * 0.08],
+    dimensions: [
+      0.1 + ctx.rng() * 0.08,
+      0.22 + ctx.rng() * 0.18,
+      0.1 + ctx.rng() * 0.08,
+    ] as [number, number, number],
     joint: { type: 'hinge', limits: [-1.0, 1.0], axis },
     children: [],
     neurons: limbNeurons(ctx.rng, walkBias, phase),
@@ -229,7 +233,11 @@ function addTwoSegmentLeg(data: DirectGraphData, ctx: EvolutionContext, walkBias
   const shin: BodyNode = {
     id: shinId,
     shape: 'capsule',
-    dimensions: [0.08 + ctx.rng() * 0.06, 0.2 + ctx.rng() * 0.16, 0.08 + ctx.rng() * 0.06],
+    dimensions: [
+      0.08 + ctx.rng() * 0.06,
+      0.2 + ctx.rng() * 0.16,
+      0.08 + ctx.rng() * 0.06,
+    ] as [number, number, number],
     joint: { type: 'hinge', limits: [-1.1, 0.4], axis },
     children: [],
     neurons: limbNeurons(ctx.rng, walkBias, phase + Math.PI * 0.35),

@@ -2,12 +2,21 @@
 import {
   runEvolution,
   type ArchiveSnapshot,
+  type EvolutionResumeState,
   type RunConfig,
   type ScoredGenotype,
 } from '@vc/engine';
 
 export type WorkerIn =
-  | { type: 'start'; config: Omit<RunConfig, 'onGeneration' | 'onAwaitHuman'> }
+  | {
+      type: 'start';
+      config: Omit<RunConfig, 'onGeneration' | 'onAwaitHuman' | 'onCheckpoint'>;
+    }
+  | {
+      type: 'resume';
+      config: Omit<RunConfig, 'onGeneration' | 'onAwaitHuman' | 'onCheckpoint' | 'resumeFrom'>;
+      resumeFrom: EvolutionResumeState;
+    }
   | { type: 'advance'; ratings: Record<string, number>; blend: number }
   | { type: 'stop' };
 
@@ -21,6 +30,10 @@ export type WorkerOut =
       reasoning: Array<{ genotypeId: string; reasoning: string }>;
       archive?: ArchiveSnapshot;
       awaitingHuman?: boolean;
+    }
+  | {
+      type: 'checkpoint';
+      state: EvolutionResumeState;
     }
   | { type: 'await-ratings'; generation: number }
   | { type: 'done'; best: ScoredGenotype; population: ScoredGenotype[] }
@@ -45,7 +58,7 @@ self.onmessage = async (ev: MessageEvent<WorkerIn>) => {
     advanceWaiter = null;
     return;
   }
-  if (msg.type !== 'start') return;
+  if (msg.type !== 'start' && msg.type !== 'resume') return;
 
   abort = false;
   const run = ++activeRun;
@@ -54,12 +67,22 @@ self.onmessage = async (ev: MessageEvent<WorkerIn>) => {
     self.postMessage(data);
   };
 
+  const resumeFrom = msg.type === 'resume' ? msg.resumeFrom : msg.config.resumeFrom;
+
   try {
-    post({ type: 'status', message: 'Initializing physics…' });
+    post({
+      type: 'status',
+      message: resumeFrom ? 'Resuming from checkpoint…' : 'Initializing physics…',
+    });
     const result = await runEvolution({
       ...msg.config,
+      resumeFrom,
       concurrency: 2,
       recordBestReplay: true,
+      onCheckpoint: async (state) => {
+        if (abort || run !== activeRun) return;
+        post({ type: 'checkpoint', state });
+      },
       onGeneration: async ({ generation, population, best, archive }) => {
         if (abort || run !== activeRun) throw new Error('Aborted');
         const mean =

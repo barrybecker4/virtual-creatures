@@ -31,6 +31,14 @@
     setupUsesLlm,
     type LlmWorkerHealth,
   } from '$lib/llmStatus';
+  import {
+    checkpointIsResumable,
+    clearRunCheckpoint,
+    loadRunCheckpoint,
+    saveRunCheckpoint,
+    type RunCheckpoint,
+  } from '$lib/runCheckpoint';
+  import type { EvolutionResumeState } from '@vc/engine';
 
   const tips = {
     task: 'Fitness objective. Walk/swim maximize distance; jump maximizes height; reach scores proximity to a target.',
@@ -55,9 +63,10 @@
       'Pause after each generation to rate creatures 0–5 stars. Ratings blend with auto fitness before breeding (Picbreeder-style).',
     humanBlend:
       'Weight of your star ratings vs automatic fitness when breeding. 1.0 = ratings only; 0.0 = ignore ratings.',
-    start: 'Run evolution in the browser with the settings above.',
-    stop: 'Abort the current run. Change settings and start again to continue exploring.',
+    start: 'Run evolution in the browser with the settings above. Progress is checkpointed each generation so sleep/reload can resume.',
+    stop: 'Abort the current run and discard the checkpoint. Change settings and start again to continue exploring.',
     breed: 'Apply ratings (if any) and evolve the next generation.',
+    resume: 'Continue an interrupted run from the last completed generation (saved locally).',
   };
 
   let worker: Worker | null = null;
@@ -69,6 +78,10 @@
   let lastTaskId: RunSetup['taskId'] = $setup.taskId;
   let llmHealth: LlmWorkerHealth | null = null;
   let llmHealthLoading = false;
+  let pendingResume: RunCheckpoint | null = null;
+  let wakeLock: WakeLockSentinel | null = null;
+  /** Latest engine checkpoint for UI merge on save. */
+  let lastEngineCheckpoint: EvolutionResumeState | null = null;
 
   $: usesLlm = setupUsesLlm($setup);
   $: llmEncodingError = setupLlmEncodingError($setup);
@@ -91,7 +104,137 @@
 
   onMount(() => {
     void refreshLlmHealth();
+    void (async () => {
+      try {
+        const cp = await loadRunCheckpoint();
+        if (cp && checkpointIsResumable(cp)) {
+          pendingResume = cp;
+          statusMessage.set(
+            `Interrupted run found (gen ${Math.max(0, cp.engine.nextGeneration - 1)} saved) — resume or discard`,
+          );
+        }
+      } catch {
+        /* IndexedDB unavailable */
+      }
+    })();
+
+    const onFreeze = () => {
+      /* Page about to suspend — last checkpoint already on disk */
+    };
+    const onResumeEvent = () => {
+      if ($running) {
+        void recoverAfterSuspend();
+      }
+      void requestWakeLock();
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') void requestWakeLock();
+    };
+
+    document.addEventListener('freeze', onFreeze);
+    document.addEventListener('resume', onResumeEvent);
+    document.addEventListener('visibilitychange', onVisibility);
+    void requestWakeLock();
+
+    return () => {
+      document.removeEventListener('freeze', onFreeze);
+      document.removeEventListener('resume', onResumeEvent);
+      document.removeEventListener('visibilitychange', onVisibility);
+      void releaseWakeLock();
+    };
   });
+
+  async function requestWakeLock() {
+    try {
+      if (!('wakeLock' in navigator) || !$running) return;
+      wakeLock = await navigator.wakeLock.request('screen');
+      wakeLock.addEventListener('release', () => {
+        wakeLock = null;
+      });
+    } catch {
+      /* unsupported or denied — checkpoints still cover sleep */
+    }
+  }
+
+  async function releaseWakeLock() {
+    try {
+      await wakeLock?.release();
+    } catch {
+      /* ignore */
+    }
+    wakeLock = null;
+  }
+
+  async function persistCheckpoint(engine: EvolutionResumeState) {
+    lastEngineCheckpoint = engine;
+    const cfg = $setup;
+    const cp: RunCheckpoint = {
+      version: 1,
+      savedAt: new Date().toISOString(),
+      engine,
+      generations: cfg.generations,
+      config: {
+        taskId: lastTaskId,
+        encoding: lastEncoding,
+        mutation: cfg.mutation,
+        crossover: cfg.crossover,
+        selection: cfg.selection,
+        algorithm: cfg.algorithm,
+        populationSize: cfg.populationSize,
+        generations: cfg.generations,
+        seed: cfg.seed,
+        llmBaseUrl: cfg.llmBaseUrl,
+        interactive: cfg.interactive,
+        eliteFraction: cfg.eliteFraction,
+      },
+      ui: {
+        fitnessHistory: $fitnessHistory,
+        reasoningLog: $reasoningLog,
+        currentGeneration: $currentGeneration,
+        cloudRunId: $cloudRunId,
+        setup: { ...cfg },
+      },
+    };
+    try {
+      await saveRunCheckpoint(cp);
+    } catch {
+      /* fail soft */
+    }
+  }
+
+  function applyCheckpointToUi(cp: RunCheckpoint) {
+    setup.set({ ...$setup, ...cp.config, humanBlend: $setup.humanBlend });
+    fitnessHistory.set(cp.ui.fitnessHistory);
+    reasoningLog.set(cp.ui.reasoningLog);
+    currentGeneration.set(cp.ui.currentGeneration);
+    cloudRunId.set(cp.ui.cloudRunId);
+    lastTaskId = cp.config.taskId;
+    lastEncoding = cp.config.encoding;
+    lastEngineCheckpoint = cp.engine;
+    if (cp.engine.awaitingHuman) {
+      population.set(cp.engine.awaitingHuman.population);
+      selected.set(
+        [...cp.engine.awaitingHuman.population].sort(
+          (a, b) => b.fitness.scalarFitness - a.fitness.scalarFitness,
+        )[0] ?? null,
+      );
+      awaitingHuman.set(true);
+    }
+    if (cp.engine.archive) archive.set(cp.engine.archive);
+  }
+
+  async function discardPendingResume() {
+    pendingResume = null;
+    await clearRunCheckpoint();
+    statusMessage.set('Checkpoint discarded');
+  }
+
+  async function recoverAfterSuspend() {
+    const cp = await loadRunCheckpoint().catch(() => null);
+    if (!cp || !checkpointIsResumable(cp)) return;
+    statusMessage.set('Tab woke from sleep — resuming from last checkpoint…');
+    await startFromCheckpoint(cp);
+  }
 
   function ensurePlaybackWorker() {
     if (playbackWorker) return playbackWorker;
@@ -129,6 +272,8 @@
       if (seq !== runSeq) return;
       if (msg.type === 'status') {
         statusMessage.set(msg.message);
+      } else if (msg.type === 'checkpoint') {
+        void persistCheckpoint(msg.state);
       } else if (msg.type === 'generation') {
         currentGeneration.set(msg.generation);
         fitnessHistory.update((h) => [
@@ -184,10 +329,15 @@
         selected.set(msg.best);
         if (msg.best.fitness.replay) bestReplay.set(msg.best.fitness.replay);
         statusMessage.set(`Done — best fitness ${msg.best.fitness.scalarFitness.toFixed(4)}`);
+        void clearRunCheckpoint();
+        lastEngineCheckpoint = null;
+        pendingResume = null;
+        void releaseWakeLock();
         void persistBestElite(msg.best);
       } else if (msg.type === 'error') {
         running.set(false);
         awaitingHuman.set(false);
+        void releaseWakeLock();
         if (msg.message === 'Aborted') {
           statusMessage.set('Stopped');
           return;
@@ -197,10 +347,70 @@
     };
   }
 
+  function buildWorkerConfig(cfg: RunSetup, seedElites: Genotype[] = []) {
+    return {
+      taskId: cfg.taskId,
+      encoding: cfg.encoding,
+      populationSize: Math.max(4, Math.min(64, Number(cfg.populationSize) || 10)),
+      generations: Math.max(1, Math.min(100, Number(cfg.generations) || 8)),
+      seed: Number(cfg.seed) || 0,
+      mutation: cfg.mutation,
+      crossover: cfg.crossover,
+      selection: cfg.selection,
+      algorithm: cfg.algorithm,
+      llmBaseUrl: cfg.llmBaseUrl,
+      interactive: cfg.interactive,
+      eliteFraction: cfg.eliteFraction,
+      seedElites,
+    };
+  }
+
   function killWorker() {
     runSeq += 1;
     worker?.terminate();
     worker = null;
+  }
+
+  async function startFromCheckpoint(cp: RunCheckpoint) {
+    if (usesLlm) {
+      setup.set({ ...$setup, ...cp.config, humanBlend: $setup.humanBlend });
+      if (setupLlmEncodingError($setup)) {
+        statusMessage.set(setupLlmEncodingError($setup)!);
+        return;
+      }
+      await refreshLlmHealth();
+      const problem = describeLlmSetupProblem($setup, llmHealth);
+      if (problem) {
+        statusMessage.set(problem);
+        return;
+      }
+    }
+
+    killWorker();
+    pendingResume = null;
+    applyCheckpointToUi(cp);
+    bestReplay.set(null);
+    ratings.set({});
+    running.set(true);
+    statusMessage.set(
+      `Resuming from generation ${cp.engine.nextGeneration} (checkpoint ${new Date(cp.savedAt).toLocaleTimeString()})…`,
+    );
+
+    const seq = runSeq;
+    worker = new Worker(new URL('$lib/evolution.worker.ts', import.meta.url), {
+      type: 'module',
+    });
+    bindWorker(worker, seq);
+    void requestWakeLock();
+
+    if (seq !== runSeq || !worker) return;
+
+    const msg: WorkerIn = {
+      type: 'resume',
+      config: buildWorkerConfig({ ...$setup, ...cp.config }),
+      resumeFrom: cp.engine,
+    };
+    worker.postMessage(msg);
   }
 
   async function startRun() {
@@ -218,6 +428,9 @@
     }
 
     killWorker();
+    await clearRunCheckpoint();
+    pendingResume = null;
+    lastEngineCheckpoint = null;
     fitnessHistory.set([]);
     reasoningLog.set([]);
     bestReplay.set(null);
@@ -230,6 +443,7 @@
     cloudRunId.set(null);
     running.set(true);
     statusMessage.set('Starting…');
+    void requestWakeLock();
 
     const cfg = $setup;
     const seq = runSeq;
@@ -300,21 +514,7 @@
 
     const msg: WorkerIn = {
       type: 'start',
-      config: {
-        taskId: cfg.taskId,
-        encoding: cfg.encoding,
-        populationSize: Math.max(4, Math.min(64, Number(cfg.populationSize) || 10)),
-        generations: Math.max(1, Math.min(100, Number(cfg.generations) || 8)),
-        seed: Number(cfg.seed) || 0,
-        mutation: cfg.mutation,
-        crossover: cfg.crossover,
-        selection: cfg.selection,
-        algorithm: cfg.algorithm,
-        llmBaseUrl: cfg.llmBaseUrl,
-        interactive: cfg.interactive,
-        eliteFraction: cfg.eliteFraction,
-        seedElites,
-      },
+      config: buildWorkerConfig(cfg, seedElites),
     };
     worker.postMessage(msg);
   }
@@ -346,7 +546,11 @@
     killWorker();
     running.set(false);
     awaitingHuman.set(false);
-    statusMessage.set('Stopped — change settings and start again');
+    pendingResume = null;
+    lastEngineCheckpoint = null;
+    void clearRunCheckpoint();
+    void releaseWakeLock();
+    statusMessage.set('Stopped — checkpoint discarded');
   }
 
   function setRating(id: string, stars: number) {
@@ -449,15 +653,16 @@
   }
 
   onDestroy(() => {
-    // Tear down workers when leaving the Run page; clear flags so Start works again
+    // Tear down workers when leaving the Run page; keep IndexedDB checkpoint for resume
     worker?.terminate();
     worker = null;
     playbackWorker?.terminate();
     playbackWorker = null;
+    void releaseWakeLock();
     if ($running) {
       running.set(false);
       awaitingHuman.set(false);
-      statusMessage.set('Left Run page — evolution stopped. Start again to continue.');
+      statusMessage.set('Left Run page — open Run again to resume from the last checkpoint.');
     }
   });
 
@@ -477,6 +682,23 @@
 <div class="layout">
   <aside class="panel setup">
     <h2>Run setup</h2>
+    {#if pendingResume && !$running}
+      <div class="resume-banner">
+        <strong>Interrupted run</strong>
+        <p>
+          Generation {Math.max(0, pendingResume.engine.nextGeneration - (pendingResume.engine.awaitingHuman ? 0 : 1))}
+          checkpointed {new Date(pendingResume.savedAt).toLocaleString()}. Sleep/reload paused the browser worker.
+        </p>
+        <div class="actions">
+          <Tip text={tips.resume}>
+            <button type="button" class="primary" onclick={() => startFromCheckpoint(pendingResume!)}>
+              Resume
+            </button>
+          </Tip>
+          <button type="button" onclick={discardPendingResume}>Discard</button>
+        </div>
+      </div>
+    {/if}
 
     {#if usesLlm && llmSetupError}
       <div class="llm-alert" role="alert">
@@ -734,6 +956,29 @@
     border: 1px solid color-mix(in srgb, var(--danger) 55%, var(--line));
     border-radius: 10px;
     background: color-mix(in srgb, var(--danger) 14%, var(--bg0));
+  }
+
+  .resume-banner {
+    margin-bottom: 1rem;
+    padding: 0.85rem 1rem;
+    border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--line));
+    border-radius: 10px;
+    background: color-mix(in srgb, var(--accent) 12%, var(--bg0));
+  }
+
+  .resume-banner strong {
+    display: block;
+    margin-bottom: 0.35rem;
+  }
+
+  .resume-banner p {
+    margin: 0 0 0.65rem;
+    line-height: 1.45;
+    font-size: 0.92rem;
+  }
+
+  .resume-banner .actions {
+    margin-top: 0;
   }
 
   .llm-alert strong {

@@ -158,6 +158,22 @@ export class MapElitesAlgorithm implements EvolutionAlgorithm {
     }
   }
 
+  /** Restore archive from a prior snapshot (run resume after sleep / reload). */
+  loadSnapshot(snap: ArchiveSnapshot): void {
+    this.archive.clear();
+    for (const cell of snap.cells) {
+      const key = `${cell.x},${cell.y}`;
+      this.archive.set(key, {
+        genotype: cell.genotype,
+        fitness: {
+          genotypeId: cell.genotype.id,
+          scalarFitness: cell.fitness,
+          behaviorDescriptor: cell.behaviorDescriptor,
+        },
+      });
+    }
+  }
+
   snapshot(): ArchiveSnapshot {
     const cells: ArchiveCellSnapshot[] = [];
     for (const elite of this.archive.values()) {
