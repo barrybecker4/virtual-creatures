@@ -25,16 +25,15 @@ pnpm dev                  # SvelteKit UI (http://localhost:5173)
 pnpm dev:worker           # Cloudflare Worker (http://127.0.0.1:8791)
 ```
 
-For real LLM edits (optional):
+For real LLM edits:
 
 ```bash
 cd packages/worker
 cp .dev.vars.example .dev.vars   # set ANTHROPIC_API_KEY
-pnpm db:migrate:local
-pnpm dev
+pnpm dev                         # or from repo root: pnpm dev:worker
 ```
 
-Without an API key the Worker returns a validated stub edit so the LLM strategy path still runs end-to-end.
+The worker must be running (`pnpm dev:worker`, port **8791**) with `ANTHROPIC_API_KEY` in `packages/worker/.dev.vars`. Restart the worker after editing `.dev.vars`. The UI blocks LLM-guided / scheduled runs when the key is missing — there is no silent fallback to random mutation.
 
 **Elites pool:** finished runs auto-save their best creature to D1. On the Run page, the **Elite seed** slider (default 50%) mixes that pool into generation 0 so you do not always cold-start. Manage the collection at `/elites` (view / delete / clear / play). Requires the worker + migrations above.
 

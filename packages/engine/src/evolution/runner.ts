@@ -73,14 +73,14 @@ export function resolveStrategies(config: RunConfig): {
 
   if (config.mutation === 'llm-guided' || config.mutation === 'scheduled') {
     const client = new HttpEvolutionLLMClient(config.llmBaseUrl ?? 'http://127.0.0.1:8791');
-    const llmMut = new LLMGuidedMutation(client, random);
+    const llmMut = new LLMGuidedMutation(client);
     mutation =
       config.mutation === 'scheduled' ? new ScheduledMutation(llmMut, random) : llmMut;
   }
 
   if (config.crossover === 'llm-guided') {
     const client = new HttpEvolutionLLMClient(config.llmBaseUrl ?? 'http://127.0.0.1:8791');
-    crossover = new LLMGuidedCrossover(client, subtree);
+    crossover = new LLMGuidedCrossover(client);
   }
 
   const selection: SelectionStrategy =

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onDestroy } from 'svelte';
+  import { onDestroy, onMount } from 'svelte';
   import CreatureViewer from '$lib/CreatureViewer.svelte';
   import FitnessChart from '$lib/FitnessChart.svelte';
   import ArchiveHeatmap from '$lib/ArchiveHeatmap.svelte';
@@ -24,15 +24,22 @@
   import type { ArchiveCellSnapshot, Genotype } from '@vc/engine';
   import type { WorkerIn, WorkerOut } from '$lib/evolution.worker';
   import type { PlaybackIn, PlaybackOut } from '$lib/playback.worker';
+  import {
+    checkLlmWorker,
+    describeLlmSetupProblem,
+    setupLlmEncodingError,
+    setupUsesLlm,
+    type LlmWorkerHealth,
+  } from '$lib/llmStatus';
 
   const tips = {
     task: 'Fitness objective. Walk/swim maximize distance; jump maximizes height; reach scores proximity to a target.',
     encoding:
       'How bodies are represented. Direct graph is an articulated limb tree (Sims-style). CPPN grows soft-body voxel morphology.',
     mutation:
-      'How offspring vary. Random applies GA edits; LLM-guided proposes structural changes via the proxy; scheduled mixes macro LLM edits with micro random tweaks.',
+      'How offspring vary. Random applies GA edits; LLM-guided proposes structural changes via the proxy (requires ANTHROPIC_API_KEY); scheduled mixes macro LLM edits with micro random tweaks.',
     crossover:
-      'How two parents combine. Subtree swaps body branches; LLM-guided asks the model to merge traits when the proxy is available.',
+      'How two parents combine. Subtree swaps body branches; LLM-guided asks the model to merge traits (requires ANTHROPIC_API_KEY).',
     selection:
       'Who breeds. Tournament picks higher fitness; novelty favors unfamiliar behavior even if fitness is lower (encourages diversity).',
     algorithm:
@@ -60,6 +67,31 @@
   /** Task/encoding used for the active run (for elite persist). */
   let lastEncoding: RunSetup['encoding'] = $setup.encoding;
   let lastTaskId: RunSetup['taskId'] = $setup.taskId;
+  let llmHealth: LlmWorkerHealth | null = null;
+  let llmHealthLoading = false;
+
+  $: usesLlm = setupUsesLlm($setup);
+  $: llmEncodingError = setupLlmEncodingError($setup);
+  $: llmSetupError = llmEncodingError ?? (usesLlm ? describeLlmSetupProblem($setup, llmHealth) : null);
+  $: llmBlocked = !!llmSetupError && llmSetupError !== 'Checking LLM worker…';
+
+  async function refreshLlmHealth() {
+    if (!usesLlm) {
+      llmHealth = null;
+      llmHealthLoading = false;
+      return;
+    }
+    llmHealthLoading = true;
+    llmHealth = await checkLlmWorker($setup.llmBaseUrl);
+    llmHealthLoading = false;
+  }
+
+  $: llmWatchKey = `${$setup.mutation}|${$setup.crossover}|${$setup.llmBaseUrl}|${usesLlm}`;
+  $: if (llmWatchKey) void refreshLlmHealth();
+
+  onMount(() => {
+    void refreshLlmHealth();
+  });
 
   function ensurePlaybackWorker() {
     if (playbackWorker) return playbackWorker;
@@ -172,6 +204,19 @@
   }
 
   async function startRun() {
+    if (usesLlm) {
+      if (llmEncodingError) {
+        statusMessage.set(llmEncodingError);
+        return;
+      }
+      await refreshLlmHealth();
+      const problem = describeLlmSetupProblem($setup, llmHealth);
+      if (problem) {
+        statusMessage.set(problem);
+        return;
+      }
+    }
+
     killWorker();
     fitnessHistory.set([]);
     reasoningLog.set([]);
@@ -432,6 +477,21 @@
 <div class="layout">
   <aside class="panel setup">
     <h2>Run setup</h2>
+
+    {#if usesLlm && llmSetupError}
+      <div class="llm-alert" role="alert">
+        <strong>LLM setup required</strong>
+        <p>{llmSetupError}</p>
+        {#if llmHealthLoading}
+          <p class="muted">Checking worker…</p>
+        {:else if !llmHealth?.reachable}
+          <code>pnpm dev:worker</code>
+        {:else if llmHealth?.reachable && !llmHealth?.llmConfigured}
+          <code>packages/worker/.dev.vars</code> → <code>ANTHROPIC_API_KEY=…</code>, then restart the worker.
+        {/if}
+      </div>
+    {/if}
+
     <Tip text={tips.task}>
       <label>
         Task
@@ -571,7 +631,7 @@
         {/if}
       {:else}
         <Tip text={tips.start}>
-          <button type="button" class="primary" onclick={startRun}>Start evolution</button>
+          <button type="button" class="primary" onclick={startRun} disabled={llmBlocked}>Start evolution</button>
         </Tip>
       {/if}
     </div>
@@ -666,6 +726,30 @@
   .hero-block {
     margin-bottom: 1.25rem;
     max-width: 40rem;
+  }
+
+  .llm-alert {
+    margin-bottom: 1rem;
+    padding: 0.85rem 1rem;
+    border: 1px solid color-mix(in srgb, var(--danger) 55%, var(--line));
+    border-radius: 10px;
+    background: color-mix(in srgb, var(--danger) 14%, var(--bg0));
+  }
+
+  .llm-alert strong {
+    display: block;
+    color: var(--danger);
+    margin-bottom: 0.35rem;
+  }
+
+  .llm-alert p {
+    margin: 0.35rem 0;
+    line-height: 1.45;
+  }
+
+  .llm-alert code {
+    font-family: var(--font-mono);
+    font-size: 0.85em;
   }
   h1 {
     font-family: var(--font-display);

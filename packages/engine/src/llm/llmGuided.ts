@@ -51,12 +51,15 @@ export function buildMutationPrompt(genotype: Genotype, ctx: EvolutionContext): 
   return [
     `Task: ${ctx.taskDescription}`,
     `Generation: ${ctx.generation}`,
-    `You are proposing ONE structural genotype edit (at most 2 body nodes added/removed/resized).`,
+    `You are proposing ONE small structural edit (add/remove/resize at most 2 body nodes).`,
     `Creature fitness trajectory: ${ownTrail.length ? ownTrail.join(' → ') : 'new individual'}`,
     `High-fitness peers (ids + fitness): ${peers.map((p) => `${p.genotypeId.slice(0, 8)}=${p.scalarFitness.toFixed(3)}`).join(', ') || 'n/a'}`,
     `Current genotype JSON:`,
     JSON.stringify(serializeGenotypeForLLM(genotype), null, 2),
-    `Respond with structured JSON matching the schema: nodes[], rootId, reasoning.`,
+    `Respond via propose_genotype_edit with:`,
+    `- nodes[]: the COMPLETE edited body plan — copy every unchanged node from the input and apply your edits (not a delta).`,
+    `- rootId: root node id (usually unchanged).`,
+    `- reasoning: brief explanation (under 80 words).`,
   ].join('\n\n');
 }
 
@@ -69,7 +72,7 @@ export function buildCrossoverPrompt(a: Genotype, b: Genotype, ctx: EvolutionCon
     JSON.stringify(serializeGenotypeForLLM(a), null, 2),
     `Parent B:`,
     JSON.stringify(serializeGenotypeForLLM(b), null, 2),
-    `Respond with structured JSON: nodes[], rootId, reasoning.`,
+    `Respond via propose_genotype_edit with nodes[] (complete merged body plan), rootId, and brief reasoning.`,
   ].join('\n\n');
 }
 
@@ -151,50 +154,35 @@ export function applyLLMEdit(
 export class LLMGuidedMutation implements MutationStrategy {
   readonly name = 'llm-guided';
 
-  constructor(
-    private client: EvolutionLLMClient,
-    private fallback: MutationStrategy,
-  ) {}
+  constructor(private client: EvolutionLLMClient) {}
 
   async mutate(genotype: Genotype, ctx: EvolutionContext): Promise<Genotype> {
     if (genotype.encoding !== 'direct-graph') {
-      return this.fallback.mutate(genotype, ctx);
+      throw new Error(
+        'LLM-guided mutation requires direct-graph encoding. Use random mutation with CPPN, or switch encoding to direct-graph.',
+      );
     }
     const prompt = buildMutationPrompt(genotype, ctx);
-    try {
-      const edit = await this.client.requestGenotypeEdit(prompt, LLMGenotypeSchema);
-      return applyLLMEdit(genotype, edit, ctx);
-    } catch (err) {
-      console.warn(
-        'LLM mutation failed after retries, falling back to random:',
-        err instanceof Error ? err.message : err,
-      );
-      return this.fallback.mutate(genotype, ctx);
-    }
+    const edit = await this.client.requestGenotypeEdit(prompt, LLMGenotypeSchema);
+    return applyLLMEdit(genotype, edit, ctx);
   }
 }
 
 export class LLMGuidedCrossover implements CrossoverStrategy {
   readonly name = 'llm-guided';
 
-  constructor(
-    private client: EvolutionLLMClient,
-    private fallback: CrossoverStrategy,
-  ) {}
+  constructor(private client: EvolutionLLMClient) {}
 
   async crossover(a: Genotype, b: Genotype, ctx: EvolutionContext): Promise<Genotype> {
     if (a.encoding !== 'direct-graph' || b.encoding !== 'direct-graph') {
-      return this.fallback.crossover(a, b, ctx);
+      throw new Error(
+        'LLM-guided crossover requires direct-graph encoding. Use subtree crossover with CPPN, or switch encoding to direct-graph.',
+      );
     }
     const prompt = buildCrossoverPrompt(a, b, ctx);
-    try {
-      const edit = await this.client.requestGenotypeEdit(prompt, LLMGenotypeSchema);
-      const child = applyLLMEdit(a, edit, ctx);
-      return { ...child, parentIds: [a.id, b.id] };
-    } catch (err) {
-      console.warn('LLM crossover failed, falling back', err);
-      return this.fallback.crossover(a, b, ctx);
-    }
+    const edit = await this.client.requestGenotypeEdit(prompt, LLMGenotypeSchema);
+    const child = applyLLMEdit(a, edit, ctx);
+    return { ...child, parentIds: [a.id, b.id] };
   }
 }
 
@@ -247,15 +235,34 @@ export class HttpEvolutionLLMClient implements EvolutionLLMClient {
         });
         if (!res.ok) {
           const body = await res.text();
-          const retryable = res.status === 429 || res.status === 502 || res.status === 503;
+          let message = body;
+          let code: string | undefined;
+          try {
+            const parsed = JSON.parse(body) as { error?: string; code?: string };
+            if (parsed.error) message = parsed.error;
+            code = parsed.code;
+          } catch {
+            /* use raw body */
+          }
           const hint =
             res.status === 404
               ? ` — is vc-worker running on ${this.baseUrl}? Port 8787 is often another app; this project uses 8791.`
               : '';
-          lastErr = new Error(`LLM proxy error ${res.status}: ${body}${hint}`);
+          lastErr = new Error(`LLM proxy error ${res.status}: ${message}${hint}`);
+          const retryable =
+            code !== 'LLM_NOT_CONFIGURED' &&
+            code !== 'SCHEMA_INVALID' &&
+            code !== 'NO_JSON' &&
+            code !== 'LLM_API_ERROR' &&
+            (res.status === 429 || res.status === 503);
           if (!retryable || attempt === this.maxAttempts) throw lastErr;
         } else {
-          const json = (await res.json()) as { edit: LLMGenotypeEdit };
+          const json = (await res.json()) as { edit: LLMGenotypeEdit; stub?: boolean };
+          if (json.stub) {
+            throw new Error(
+              'LLM proxy returned a stub response. Configure ANTHROPIC_API_KEY in packages/worker/.dev.vars and restart the worker.',
+            );
+          }
           return LLMGenotypeSchema.parse(json.edit);
         }
       } catch (err) {

@@ -1,4 +1,5 @@
-import { CreateGalleryItemSchema, LLMGenotypeSchema, RateRunSchema, UpsertEliteSchema } from '@vc/shared';
+import { CreateGalleryItemSchema, RateRunSchema, UpsertEliteSchema } from '@vc/shared';
+import { callAnthropicForGenotypeEdit } from './llmProxy.js';
 
 export interface Env {
   DB: D1Database;
@@ -68,70 +69,41 @@ export class EvolutionRun implements DurableObject {
 
 async function proxyLLMMutate(env: Env, prompt: string): Promise<Response> {
   const promptHash = await sha256(prompt);
-  const cached = await env.CACHE.get(`llm:${promptHash}`, 'json');
+  const cacheKey = `llm:v3:${promptHash}`;
+  const cached = await env.CACHE.get(cacheKey, 'json');
   if (cached) return json({ edit: cached, cached: true });
 
   if (!env.ANTHROPIC_API_KEY) {
-    // Deterministic stub so local/dev evolution can exercise the LLM path without a key
-    const stub = {
-      nodes: [
-        {
-          id: 'stub-root',
-          shape: 'box' as const,
-          dimensions: [0.4, 0.5, 0.3] as [number, number, number],
-          joint: { type: 'fixed' as const, limits: [0, 0] as [number, number] },
-          children: ['stub-leg'],
-        },
-        {
-          id: 'stub-leg',
-          shape: 'capsule' as const,
-          dimensions: [0.12, 0.4, 0.12] as [number, number, number],
-          joint: { type: 'hinge' as const, limits: [-0.8, 0.8] as [number, number] },
-          children: [],
-        },
-      ],
-      rootId: 'stub-root',
-      reasoning: 'Stub LLM response (set ANTHROPIC_API_KEY for real edits)',
-    };
-    const parsed = LLMGenotypeSchema.parse(stub);
-    await env.CACHE.put(`llm:${promptHash}`, JSON.stringify(parsed), { expirationTtl: 3600 });
-    return json({ edit: parsed, cached: false, stub: true });
+    return json(
+      {
+        error:
+          'ANTHROPIC_API_KEY is not configured. Add it to packages/worker/.dev.vars and restart the worker (pnpm dev:worker).',
+        code: 'LLM_NOT_CONFIGURED',
+      },
+      503,
+    );
   }
 
-  const res = await fetch('https://api.anthropic.com/v1/messages', {
-    method: 'POST',
-    headers: {
-      'content-type': 'application/json',
-      'x-api-key': env.ANTHROPIC_API_KEY,
-      'anthropic-version': '2023-06-01',
-    },
-    body: JSON.stringify({
-      model: env.ANTHROPIC_MODEL,
-      max_tokens: 2048,
-      messages: [{ role: 'user', content: prompt }],
-    }),
-  });
+  const result = await callAnthropicForGenotypeEdit(
+    env.ANTHROPIC_API_KEY,
+    env.ANTHROPIC_MODEL,
+    prompt,
+  );
 
-  if (!res.ok) {
-    return json({ error: await res.text() }, 502);
+  if (!result.ok) {
+    return json(
+      {
+        error: result.error,
+        code: result.code,
+        detail: result.detail,
+        raw: result.raw,
+      },
+      502,
+    );
   }
 
-  const payload = (await res.json()) as {
-    content: Array<{ type: string; text?: string }>;
-  };
-  const text = payload.content.find((c) => c.type === 'text')?.text ?? '';
-  const match = text.match(/\{[\s\S]*\}/);
-  if (!match) return json({ error: 'No JSON in LLM response', raw: text }, 502);
-
-  let edit;
-  try {
-    edit = LLMGenotypeSchema.parse(JSON.parse(match[0]));
-  } catch (err) {
-    return json({ error: 'Schema validation failed', detail: String(err), raw: text }, 502);
-  }
-
-  await env.CACHE.put(`llm:${promptHash}`, JSON.stringify(edit), { expirationTtl: 3600 });
-  return json({ edit, cached: false });
+  await env.CACHE.put(cacheKey, JSON.stringify(result.edit), { expirationTtl: 3600 });
+  return json({ edit: result.edit, cached: false, source: result.source });
 }
 
 export default {
@@ -145,7 +117,11 @@ export default {
 
     try {
       if (path === '/api/health') {
-        return json({ ok: true, service: 'vc-worker' });
+        return json({
+          ok: true,
+          service: 'vc-worker',
+          llmConfigured: !!env.ANTHROPIC_API_KEY,
+        });
       }
 
       if (path === '/api/llm/mutate' && request.method === 'POST') {
