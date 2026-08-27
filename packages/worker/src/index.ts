@@ -67,11 +67,13 @@ export class EvolutionRun implements DurableObject {
   }
 }
 
-async function proxyLLMMutate(env: Env, prompt: string): Promise<Response> {
+async function proxyLLMMutate(env: Env, prompt: string, useCache = true): Promise<Response> {
   const promptHash = await sha256(prompt);
-  const cacheKey = `llm:v3:${promptHash}`;
-  const cached = await env.CACHE.get(cacheKey, 'json');
-  if (cached) return json({ edit: cached, cached: true });
+  const cacheKey = `llm:v4:${promptHash}`;
+  if (useCache) {
+    const cached = await env.CACHE.get(cacheKey, 'json');
+    if (cached) return json({ edit: cached, cached: true });
+  }
 
   if (!env.ANTHROPIC_API_KEY) {
     return json(
@@ -102,7 +104,9 @@ async function proxyLLMMutate(env: Env, prompt: string): Promise<Response> {
     );
   }
 
-  await env.CACHE.put(cacheKey, JSON.stringify(result.edit), { expirationTtl: 3600 });
+  if (useCache) {
+    await env.CACHE.put(cacheKey, JSON.stringify(result.edit), { expirationTtl: 3600 });
+  }
   return json({ edit: result.edit, cached: false, source: result.source });
 }
 
@@ -125,9 +129,9 @@ export default {
       }
 
       if (path === '/api/llm/mutate' && request.method === 'POST') {
-        const body = (await request.json()) as { prompt?: string };
+        const body = (await request.json()) as { prompt?: string; cache?: boolean };
         if (!body.prompt) return json({ error: 'prompt required' }, 400);
-        return proxyLLMMutate(env, body.prompt);
+        return proxyLLMMutate(env, body.prompt, body.cache !== false);
       }
 
       if (path === '/api/runs' && request.method === 'POST') {

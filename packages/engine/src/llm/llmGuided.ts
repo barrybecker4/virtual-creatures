@@ -12,6 +12,37 @@ import type {
 } from '../types.js';
 import { uuid } from '../util/rng.js';
 
+type ChildEdge = BodyNode['children'][number];
+
+function buildEdgeTransformMap(nodes: Record<string, BodyNode>): Map<string, ChildEdge> {
+  const map = new Map<string, ChildEdge>();
+  for (const n of Object.values(nodes)) {
+    for (const edge of n.children) {
+      map.set(`${n.id}:${edge.childNodeId}`, edge);
+    }
+  }
+  return map;
+}
+
+/** Default limb attachment for new edges when the LLM adds topology (walk: downward). */
+function defaultEdgeTransform(
+  childIndex: number,
+  taskId?: string,
+): { position: [number, number, number]; rotation: [number, number, number, number] } {
+  if (taskId === 'swim') {
+    return { position: [0.05, 0, 0.14], rotation: [0, 0, 0, 1] };
+  }
+  const slots: [number, number, number][] = [
+    [-0.18, -0.35, 0.12],
+    [0.18, -0.35, 0.12],
+    [-0.18, -0.35, -0.12],
+    [0.18, -0.35, -0.12],
+    [0, -0.35, 0.18],
+    [-0.18, -0.35, 0],
+  ];
+  return { position: slots[childIndex % slots.length]!, rotation: [0, 0, 0, 1] };
+}
+
 export interface EvolutionLLMClient {
   requestGenotypeEdit(prompt: string, schema: typeof LLMGenotypeSchema): Promise<LLMGenotypeEdit>;
 }
@@ -47,11 +78,33 @@ export function buildMutationPrompt(genotype: Genotype, ctx: EvolutionContext): 
   }
   const latest = history[history.length - 1] ?? [];
   const peers = [...latest].sort((a, b) => b.scalarFitness - a.scalarFitness).slice(0, 3);
+  const parentFitness = genotype.parentIds
+    .map((id) => latest.find((f) => f.genotypeId === id)?.scalarFitness)
+    .filter((x): x is number => x != null);
+  const bestRecent = Math.max(...latest.map((f) => f.scalarFitness), 0);
+
+  const landTask = ctx.taskId === 'walk' || ctx.taskId === 'jump' || ctx.taskId === 'reach';
+  const taskHints = landTask
+    ? [
+        `Fitness on land = horizontal COM travel × gait quality (limb contact rhythm, hinge excursion).`,
+        `Avoid repeating tiny torso dimension tweaks — they rarely improve distance.`,
+        `Prefer: legs attached to the bottom of the body (negative local Y), antiphase oscillators on paired limbs, joint limit/axis tuning.`,
+        `New limbs must reach downward toward the ground, not upward from the top of the body.`,
+      ]
+    : ctx.taskId === 'swim'
+      ? [
+          `Swim fitness favors forward travel and smooth paddling/flapping.`,
+          `Prefer fin/paddle placement and oscillator phases over resizing the core.`,
+        ]
+      : [];
 
   return [
     `Task: ${ctx.taskDescription}`,
     `Generation: ${ctx.generation}`,
-    `You are proposing ONE small structural edit (add/remove/resize at most 2 body nodes).`,
+    `Parent fitness: ${parentFitness.length ? parentFitness.map((f) => f.toFixed(3)).join(', ') : 'unknown (new clone)'}`,
+    `Population best this generation: ${bestRecent.toFixed(3)}`,
+    ...taskHints,
+    `Propose ONE edit: small structural change (≤2 nodes added/removed) and/or neuron tuning (frequency, phase, amplitude, dutyCycle).`,
     `Creature fitness trajectory: ${ownTrail.length ? ownTrail.join(' → ') : 'new individual'}`,
     `High-fitness peers (ids + fitness): ${peers.map((p) => `${p.genotypeId.slice(0, 8)}=${p.scalarFitness.toFixed(3)}`).join(', ') || 'n/a'}`,
     `Current genotype JSON:`,
@@ -87,6 +140,7 @@ export function applyLLMEdit(
 
   const parsed = LLMGenotypeSchema.parse(edit);
   const base = cloneDirectGraphData(asDirectGraph(parent));
+  const edgeMap = buildEdgeTransformMap(base.nodes);
   const nodes: Record<string, BodyNode> = {};
 
   for (const n of parsed.nodes) {
@@ -117,17 +171,18 @@ export function applyLLMEdit(
     };
   }
 
-  // Rebuild edges from children id lists; preserve transforms when possible
+  // Rebuild edges from children id lists; preserve transforms from the parent graph
   for (const n of parsed.nodes) {
     const node = nodes[n.id]!;
-    const existing = base.nodes[n.id];
+    let newChildIndex = 0;
     for (const childId of n.children) {
       if (!nodes[childId]) continue;
-      const prev = existing?.children.find((c) => c.childNodeId === childId);
+      const key = `${n.id}:${childId}`;
+      const prev = edgeMap.get(key);
       node.children.push(
         prev ?? {
           childNodeId: childId,
-          transform: { position: [0, -0.25, 0], rotation: [0, 0, 0, 1] },
+          transform: defaultEdgeTransform(newChildIndex++, ctx.taskId),
         },
       );
     }
@@ -186,15 +241,15 @@ export class LLMGuidedCrossover implements CrossoverStrategy {
   }
 }
 
-/** Higher macro probability when best-fitness slope flattens (plateau). */
+/** LLM macro probability — lower when fitness plateaus so random micro tuning dominates. */
 export function plateauMacroProbability(ctx: EvolutionContext, window = 5): number {
   const hist = ctx.populationHistory;
-  if (hist.length < window) return 0.15;
+  if (hist.length < window) return 0.25;
   const bests = hist.slice(-window).map((gen) => Math.max(...gen.map((g) => g.scalarFitness), 0));
   const slope = (bests[bests.length - 1]! - bests[0]!) / window;
-  if (slope < 0.02) return 0.55;
-  if (slope < 0.08) return 0.3;
-  return 0.1;
+  if (slope < 0.02) return 0.08;
+  if (slope < 0.08) return 0.18;
+  return 0.28;
 }
 
 export class ScheduledMutation implements MutationStrategy {
@@ -232,7 +287,7 @@ export class HttpEvolutionLLMClient implements EvolutionLLMClient {
         res = await fetch(url, {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ prompt }),
+          body: JSON.stringify({ prompt, cache: false }),
         });
       } catch (err) {
         lastErr = new Error(

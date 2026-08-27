@@ -272,6 +272,8 @@ async function requestAnthropicGenotypeEdit(
         'You edit virtual creature body plans for a physics locomotion simulator. ' +
         'Always call propose_genotype_edit with the FULL edited body plan: ' +
         'nodes[] must list every body node (copy unchanged nodes from the input, apply your edits). ' +
+        'On land tasks, fitness = forward distance × stepping quality — prefer leg placement (downward attach), ' +
+        'oscillator phase/frequency tuning, and joint limits over tiny torso resizing. ' +
         'Keep reasoning brief (under 80 words).',
       tools: [GENOTYPE_EDIT_TOOL],
       tool_choice: { type: 'tool', name: GENOTYPE_EDIT_TOOL.name },

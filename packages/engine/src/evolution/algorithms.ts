@@ -41,8 +41,14 @@ function preserveElite(genotype: Genotype, ctx: EvolutionContext): Genotype {
     id: uuid(ctx.rng),
     generation: ctx.generation + 1,
     parentIds: [genotype.id],
-    metadata: { ...genotype.metadata, elitePreserved: true },
+    metadata: { ...stripEliteMetadata(genotype.metadata), elitePreserved: true },
   };
+}
+
+function stripEliteMetadata(meta?: Record<string, unknown>): Record<string, unknown> {
+  if (!meta) return {};
+  const { llmReasoning: _, ...rest } = meta;
+  return { ...rest };
 }
 
 export class SimpleGenerationalGA implements EvolutionAlgorithm {

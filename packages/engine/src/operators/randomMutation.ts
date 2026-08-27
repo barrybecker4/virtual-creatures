@@ -455,8 +455,14 @@ function mutateDirectGraph(genotype: Genotype, ctx: EvolutionContext): Genotype 
     data,
     parentIds: [genotype.id],
     generation: ctx.generation + 1,
-    metadata: { ...genotype.metadata, mutationOp: op },
+    metadata: { ...stripLlmMetadata(genotype.metadata), mutationOp: op },
   };
+}
+
+function stripLlmMetadata(meta?: Record<string, unknown>): Record<string, unknown> {
+  if (!meta) return {};
+  const { llmReasoning: _, ...rest } = meta;
+  return { ...rest };
 }
 
 function mutateCppn(genotype: Genotype, ctx: EvolutionContext): Genotype {

@@ -251,7 +251,7 @@ describe('LLM edit application', () => {
 });
 
 describe('plateauMacroProbability', () => {
-  it('rises when fitness flattens', () => {
+  it('falls when fitness flattens so micro mutation dominates', () => {
     const flat: EvolutionContext = {
       ...ctx(),
       populationHistory: Array.from({ length: 6 }, () => [
@@ -264,6 +264,6 @@ describe('plateauMacroProbability', () => {
         { genotypeId: 'a', scalarFitness: i * 0.5 },
       ]),
     };
-    expect(plateauMacroProbability(flat)).toBeGreaterThan(plateauMacroProbability(rising));
+    expect(plateauMacroProbability(flat)).toBeLessThan(plateauMacroProbability(rising));
   });
 });

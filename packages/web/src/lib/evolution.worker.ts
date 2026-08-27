@@ -66,6 +66,7 @@ self.onmessage = async (ev: MessageEvent<WorkerIn>) => {
           population.reduce((s, p) => s + p.fitness.scalarFitness, 0) / population.length;
         const reasoning = population
           .map((p) => {
+            if (p.genotype.metadata?.mutationOp !== 'llm-guided') return null;
             const r = p.genotype.metadata?.llmReasoning;
             return typeof r === 'string'
               ? { genotypeId: p.genotype.id, reasoning: r }
