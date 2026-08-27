@@ -3,7 +3,7 @@ import { LLMGenotypeSchema } from '@vc/shared';
 const GENOTYPE_EDIT_TOOL = {
   name: 'propose_genotype_edit',
   description:
-    'Propose one edited virtual creature body plan. nodes[] must include EVERY body node (copy unchanged nodes from input, apply edits). At most 24 nodes; prefer small structural changes.',
+    'Propose one edited virtual creature body plan. nodes[] must include EVERY body node (copy unchanged nodes from input, apply edits). At most 28 nodes. Prefer structural diversity (limb count, jointed chains, snake segments) over phase-only tweaks.',
   input_schema: {
     type: 'object',
     additionalProperties: false,
@@ -11,7 +11,7 @@ const GENOTYPE_EDIT_TOOL = {
       nodes: {
         type: 'array',
         minItems: 1,
-        maxItems: 24,
+        maxItems: 28,
         items: {
           type: 'object',
           additionalProperties: false,
@@ -44,7 +44,34 @@ const GENOTYPE_EDIT_TOOL = {
               },
               required: ['type', 'limits'],
             },
-            children: { type: 'array', items: { type: 'string' } },
+            children: {
+              type: 'array',
+              items: {
+                oneOf: [
+                  { type: 'string' },
+                  {
+                    type: 'object',
+                    additionalProperties: false,
+                    properties: {
+                      id: { type: 'string' },
+                      position: {
+                        type: 'array',
+                        items: { type: 'number' },
+                        minItems: 3,
+                        maxItems: 3,
+                      },
+                      rotation: {
+                        type: 'array',
+                        items: { type: 'number' },
+                        minItems: 4,
+                        maxItems: 4,
+                      },
+                    },
+                    required: ['id'],
+                  },
+                ],
+              },
+            },
             neurons: {
               type: 'array',
               items: {
@@ -136,7 +163,33 @@ export function normalizeGenotypeEdit(raw: unknown): unknown {
           ? [axisRaw[0] ?? 0, axisRaw[1] ?? 0, axisRaw[2] ?? 1]
           : undefined;
 
-      const children = Array.isArray(n.children) ? n.children.map(String) : [];
+      const children = Array.isArray(n.children)
+        ? n.children.map((c) => {
+            if (typeof c === 'string') return c;
+            if (c && typeof c === 'object') {
+              const child = c as Record<string, unknown>;
+              const id = String(child.id ?? child.childNodeId ?? '');
+              const posRaw = Array.isArray(child.position) ? child.position.map(Number) : undefined;
+              const rotRaw = Array.isArray(child.rotation) ? child.rotation.map(Number) : undefined;
+              if (!posRaw || posRaw.length < 3) return id;
+              return {
+                id,
+                position: [posRaw[0] ?? 0, posRaw[1] ?? 0, posRaw[2] ?? 0],
+                ...(rotRaw && rotRaw.length >= 4
+                  ? {
+                      rotation: [
+                        rotRaw[0] ?? 0,
+                        rotRaw[1] ?? 0,
+                        rotRaw[2] ?? 0,
+                        rotRaw[3] ?? 1,
+                      ],
+                    }
+                  : {}),
+              };
+            }
+            return String(c);
+          })
+        : [];
 
       const neurons = Array.isArray(n.neurons)
         ? n.neurons.map((spec) => {
@@ -272,8 +325,9 @@ async function requestAnthropicGenotypeEdit(
         'You edit virtual creature body plans for a physics locomotion simulator. ' +
         'Always call propose_genotype_edit with the FULL edited body plan: ' +
         'nodes[] must list every body node (copy unchanged nodes from the input, apply your edits). ' +
-        'On land tasks, fitness = forward distance × stepping quality — prefer leg placement (downward attach), ' +
-        'oscillator phase/frequency tuning, and joint limits over tiny torso resizing. ' +
+        'On land tasks, fitness = forward distance × gait quality. Explore diverse morphologies ' +
+        '(monopod hop, biped, multipod, snake chains, multi-segment jointed legs). ' +
+        'Set child position/rotation when placing limbs. Avoid repeating phase-only antiphase recipes. ' +
         'Keep reasoning brief (under 80 words).',
       tools: [GENOTYPE_EDIT_TOOL],
       tool_choice: { type: 'tool', name: GENOTYPE_EDIT_TOOL.name },

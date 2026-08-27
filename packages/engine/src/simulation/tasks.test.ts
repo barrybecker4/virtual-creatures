@@ -129,8 +129,8 @@ describe('walkTask scoring', () => {
     expect(walker.scalarFitness).toBeGreaterThan(roller.scalarFitness);
   });
 
-  it('uses Distance × Gait behavior axes', () => {
+  it('uses Distance × Limb count behavior axes', () => {
     expect(walkTask.behaviorSpace.axes[0].name).toBe('Distance');
-    expect(walkTask.behaviorSpace.axes[1].name).toBe('Gait');
+    expect(walkTask.behaviorSpace.axes[1].name).toBe('Limb count');
   });
 });

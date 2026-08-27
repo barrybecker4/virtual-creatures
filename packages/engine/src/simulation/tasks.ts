@@ -34,7 +34,7 @@ export const walkTask: TaskDefinition = {
     binsPerDim: 10,
     axes: [
       { name: 'Distance', range: [0, 12] },
-      { name: 'Gait', range: [0, 0.4] },
+      { name: 'Limb count', range: [0, 20] },
     ],
   },
   score: (state) => {
@@ -43,6 +43,7 @@ export const walkTask: TaskDefinition = {
     const horizontal = Math.sqrt(dx * dx + dz * dz);
     const upright = Math.min(1, Math.max(0, state.meanUpright));
     const gait = Math.min(1, Math.max(0, state.contactFlipRate));
+    const limbCount = Math.max(0, state.limbCount);
     const raw = {
       distance: horizontal,
       comDistance: horizontal,
@@ -57,12 +58,12 @@ export const walkTask: TaskDefinition = {
       torsoGroundFraction: state.torsoGroundFraction,
       limbContactFraction: state.limbContactFraction,
       meanHingeExcursion: state.meanHingeExcursion,
-      limbCount: state.limbCount,
+      limbCount,
       meanLimbContactCount: state.meanLimbContactCount,
       contactFlipRate: gait,
     };
     if (state.exploded) {
-      return { scalarFitness: 0, behaviorDescriptor: [0, gait], raw };
+      return { scalarFitness: 0, behaviorDescriptor: [0, limbCount], raw };
     }
 
     // Straight travel over thrashing / spinning paths
@@ -105,7 +106,7 @@ export const walkTask: TaskDefinition = {
     );
     return {
       scalarFitness: fitness,
-      behaviorDescriptor: [horizontal, gait],
+      behaviorDescriptor: [horizontal, limbCount],
       raw,
     };
   },

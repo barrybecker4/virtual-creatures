@@ -1,4 +1,4 @@
-import { LLMGenotypeSchema, type LLMGenotypeEdit } from '@vc/shared';
+import { LLMGenotypeSchema, type LLMChildRef, type LLMGenotypeEdit } from '@vc/shared';
 import {
   asDirectGraph,
   cloneDirectGraphData,
@@ -24,7 +24,7 @@ function buildEdgeTransformMap(nodes: Record<string, BodyNode>): Map<string, Chi
   return map;
 }
 
-/** Default limb attachment for new edges when the LLM adds topology (walk: downward). */
+/** Default limb attachment for new edges when the LLM adds topology. */
 function defaultEdgeTransform(
   childIndex: number,
   taskId?: string,
@@ -33,14 +33,35 @@ function defaultEdgeTransform(
     return { position: [0.05, 0, 0.14], rotation: [0, 0, 0, 1] };
   }
   const slots: [number, number, number][] = [
+    // Downward legs (corners + sides)
     [-0.18, -0.35, 0.12],
     [0.18, -0.35, 0.12],
     [-0.18, -0.35, -0.12],
     [0.18, -0.35, -0.12],
     [0, -0.35, 0.18],
     [-0.18, -0.35, 0],
+    // Anterior / lateral — snakes & crawlers
+    [-0.28, 0, 0],
+    [0.12, -0.02, 0.22],
+    [0.12, -0.02, -0.22],
+    [-0.12, 0, 0.2],
   ];
   return { position: slots[childIndex % slots.length]!, rotation: [0, 0, 0, 1] };
+}
+
+function childIdOf(ref: LLMChildRef): string {
+  return typeof ref === 'string' ? ref : ref.id;
+}
+
+function transformFromChildRef(
+  ref: LLMChildRef,
+): { position: [number, number, number]; rotation: [number, number, number, number] } | undefined {
+  if (typeof ref === 'string') return undefined;
+  if (!ref.position) return undefined;
+  return {
+    position: ref.position,
+    rotation: ref.rotation ?? [0, 0, 0, 1],
+  };
 }
 
 export interface EvolutionLLMClient {
@@ -63,7 +84,11 @@ export function serializeGenotypeForLLM(genotype: Genotype): object {
         limits: n.joint.limits,
         axis: n.joint.axis,
       },
-      children: n.children.map((c) => c.childNodeId),
+      children: n.children.map((c) => ({
+        id: c.childNodeId,
+        position: c.transform.position,
+        rotation: c.transform.rotation,
+      })),
       neurons: n.neurons,
     })),
   };
@@ -78,18 +103,33 @@ export function buildMutationPrompt(genotype: Genotype, ctx: EvolutionContext): 
   }
   const latest = history[history.length - 1] ?? [];
   const peers = [...latest].sort((a, b) => b.scalarFitness - a.scalarFitness).slice(0, 3);
-  const parentFitness = genotype.parentIds
+  const lookedUp = genotype.parentIds
     .map((id) => latest.find((f) => f.genotypeId === id)?.scalarFitness)
     .filter((x): x is number => x != null);
-  const bestRecent = Math.max(...latest.map((f) => f.scalarFitness), 0);
+  const metaFit =
+    typeof genotype.metadata?.parentFitness === 'number'
+      ? genotype.metadata.parentFitness
+      : undefined;
+  const parentFitness =
+    lookedUp.length > 0 ? lookedUp : metaFit != null ? [metaFit] : [];
+  const bestRecent = Math.max(
+    ...latest.map((f) => f.scalarFitness),
+    typeof genotype.metadata?.lineageBest === 'number' ? genotype.metadata.lineageBest : 0,
+    0,
+  );
 
   const landTask = ctx.taskId === 'walk' || ctx.taskId === 'jump' || ctx.taskId === 'reach';
+  const early = ctx.generation < 20;
   const taskHints = landTask
     ? [
         `Fitness on land = horizontal COM travel × gait quality (limb contact rhythm, hinge excursion).`,
-        `Avoid repeating tiny torso dimension tweaks — they rarely improve distance.`,
-        `Prefer: legs attached to the bottom of the body (negative local Y), antiphase oscillators on paired limbs, joint limit/axis tuning.`,
-        `New limbs must reach downward toward the ground, not upward from the top of the body.`,
+        `Explore diverse strategies: monopod hop, biped, multipod (6–20 legs), snake undulation, multi-segment jointed legs.`,
+        `Do NOT default to antiphase phase-only tweaks — if the creature hobbles, change morphology (limb count, segment chains, attach positions, joint axes).`,
+        `Leg attachments should reach toward the ground (negative local Y). Body-axis chains (anterior/posterior) are OK for snakes.`,
+        `You CAN set each child's position/rotation; use that to re-place limbs.`,
+        early
+          ? `Early generation: prefer structural edits (add/extend/remove ≤4 nodes, jointed limbs) over oscillator fine-tuning.`
+          : `Prefer meaningful structural or control changes; avoid repeating tiny torso resizes.`,
       ]
     : ctx.taskId === 'swim'
       ? [
@@ -98,19 +138,27 @@ export function buildMutationPrompt(genotype: Genotype, ctx: EvolutionContext): 
         ]
       : [];
 
+  const trailLabel =
+    ownTrail.length > 0
+      ? ownTrail.join(' → ')
+      : metaFit != null
+        ? `parent lineage ~${metaFit.toFixed(3)}`
+        : 'new individual';
+
   return [
     `Task: ${ctx.taskDescription}`,
     `Generation: ${ctx.generation}`,
     `Parent fitness: ${parentFitness.length ? parentFitness.map((f) => f.toFixed(3)).join(', ') : 'unknown (new clone)'}`,
     `Population best this generation: ${bestRecent.toFixed(3)}`,
     ...taskHints,
-    `Propose ONE edit: small structural change (≤2 nodes added/removed) and/or neuron tuning (frequency, phase, amplitude, dutyCycle).`,
-    `Creature fitness trajectory: ${ownTrail.length ? ownTrail.join(' → ') : 'new individual'}`,
+    `Propose ONE edit: structural change and/or neuron tuning (frequency, phase, amplitude, dutyCycle). At most 28 nodes.`,
+    `Creature fitness trajectory: ${trailLabel}`,
     `High-fitness peers (ids + fitness): ${peers.map((p) => `${p.genotypeId.slice(0, 8)}=${p.scalarFitness.toFixed(3)}`).join(', ') || 'n/a'}`,
     `Current genotype JSON:`,
     JSON.stringify(serializeGenotypeForLLM(genotype), null, 2),
     `Respond via propose_genotype_edit with:`,
     `- nodes[]: the COMPLETE edited body plan — copy every unchanged node from the input and apply your edits (not a delta).`,
+    `- children[] entries: { id, position?, rotation? } (or bare id strings). Include position when moving/adding limbs.`,
     `- rootId: root node id (usually unchanged).`,
     `- reasoning: brief explanation (under 80 words).`,
   ].join('\n\n');
@@ -120,7 +168,7 @@ export function buildCrossoverPrompt(a: Genotype, b: Genotype, ctx: EvolutionCon
   return [
     `Task: ${ctx.taskDescription}`,
     `Generation: ${ctx.generation}`,
-    `Combine parents into one sensible body plan (semantic crossover).`,
+    `Combine parents into one sensible body plan (semantic crossover). Explore morphology diversity when useful.`,
     `Parent A:`,
     JSON.stringify(serializeGenotypeForLLM(a), null, 2),
     `Parent B:`,
@@ -171,20 +219,25 @@ export function applyLLMEdit(
     };
   }
 
-  // Rebuild edges from children id lists; preserve transforms from the parent graph
+  // Rebuild edges: prefer LLM transforms, then parent edge, then defaults
   for (const n of parsed.nodes) {
     const node = nodes[n.id]!;
     let newChildIndex = 0;
-    for (const childId of n.children) {
+    for (const ref of n.children) {
+      const childId = childIdOf(ref);
       if (!nodes[childId]) continue;
       const key = `${n.id}:${childId}`;
+      const fromLlm = transformFromChildRef(ref);
       const prev = edgeMap.get(key);
-      node.children.push(
-        prev ?? {
-          childNodeId: childId,
-          transform: defaultEdgeTransform(newChildIndex++, ctx.taskId),
+      const transform = fromLlm ?? prev?.transform ?? defaultEdgeTransform(newChildIndex++, ctx.taskId);
+      node.children.push({
+        childNodeId: childId,
+        transform: {
+          position: [...transform.position] as [number, number, number],
+          rotation: [...transform.rotation] as [number, number, number, number],
         },
-      );
+        reflection: prev?.reflection,
+      });
     }
   }
 
@@ -241,15 +294,18 @@ export class LLMGuidedCrossover implements CrossoverStrategy {
   }
 }
 
-/** LLM macro probability — lower when fitness plateaus so random micro tuning dominates. */
+/**
+ * LLM macro probability — higher when fitness plateaus so morphology macros
+ * can escape local optima; lower when fitness is still rising (micro fine-tune).
+ */
 export function plateauMacroProbability(ctx: EvolutionContext, window = 5): number {
   const hist = ctx.populationHistory;
-  if (hist.length < window) return 0.25;
+  if (hist.length < window) return 0.28;
   const bests = hist.slice(-window).map((gen) => Math.max(...gen.map((g) => g.scalarFitness), 0));
   const slope = (bests[bests.length - 1]! - bests[0]!) / window;
-  if (slope < 0.02) return 0.08;
-  if (slope < 0.08) return 0.18;
-  return 0.28;
+  if (slope < 0.02) return 0.45;
+  if (slope < 0.08) return 0.28;
+  return 0.18;
 }
 
 export class ScheduledMutation implements MutationStrategy {

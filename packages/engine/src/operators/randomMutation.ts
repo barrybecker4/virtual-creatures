@@ -25,6 +25,8 @@ export const MUTATION_OPS = {
   removeSubtree: 4,
   addTwoSegmentLeg: 5,
   mirrorLimb: 6,
+  extendLimb: 7,
+  addSegmentChain: 8,
 } as const;
 
 function perturb(v: number, scale: number, rng: () => number): number {
@@ -51,8 +53,11 @@ function pickApplicableOp(
 
 /** Best fitness among this genotype / its parents in the latest evaluated generation. */
 function lineageFitnessHint(genotype: Genotype, ctx: EvolutionContext): number {
+  const metaFit = genotype.metadata?.parentFitness;
+  let best = typeof metaFit === 'number' ? metaFit : 0;
+  const lineageBest = genotype.metadata?.lineageBest;
+  if (typeof lineageBest === 'number') best = Math.max(best, lineageBest);
   const latest = ctx.populationHistory[ctx.populationHistory.length - 1] ?? [];
-  let best = 0;
   const ids = new Set([genotype.id, ...genotype.parentIds]);
   for (const f of latest) {
     if (ids.has(f.genotypeId)) best = Math.max(best, f.scalarFitness);
@@ -69,17 +74,19 @@ function fitnessProtectThreshold(taskId: string | undefined): number {
     case 'reach':
       return 3;
     default:
-      return 0.35;
+      return 1.5; // walk — only strong walkers lock against amputation
   }
 }
 
-/** Generations after which we shift weight from structure → control. */
-const STRUCTURE_GENS = 6;
+/** Generations after which we shift weight from structure → control (growth still allowed). */
+const STRUCTURE_GENS = 20;
 
 function buildOpWeights(opts: {
   walkBias: boolean;
   canAdd: boolean;
   canAddTwo: boolean;
+  canAddChain: boolean;
+  canExtend: boolean;
   canMirror: boolean;
   canRemove: boolean;
   hasAttached: boolean;
@@ -90,28 +97,34 @@ function buildOpWeights(opts: {
   const { walkBias, structurePhase, protectMorphology } = opts;
   const weighted: Array<{ op: number; weight: number }> = [];
 
-  if (structurePhase && !protectMorphology) {
-    // Early / low fitness: grow and articulate body plans
+  if (structurePhase) {
+    // Early gens: grow and articulate body plans (protect only blocks amputation)
     weighted.push({ op: MUTATION_OPS.resize, weight: walkBias ? 0.1 : 0.15 });
-    if (opts.hasAttached) weighted.push({ op: MUTATION_OPS.joint, weight: walkBias ? 0.14 : 0.18 });
-    if (opts.hasNeurons) weighted.push({ op: MUTATION_OPS.neuron, weight: walkBias ? 0.14 : 0.18 });
-    if (opts.canAdd) weighted.push({ op: MUTATION_OPS.addLimb, weight: walkBias ? 0.2 : 0.16 });
+    if (opts.hasAttached) weighted.push({ op: MUTATION_OPS.joint, weight: walkBias ? 0.12 : 0.16 });
+    if (opts.hasNeurons) weighted.push({ op: MUTATION_OPS.neuron, weight: walkBias ? 0.12 : 0.16 });
+    if (opts.canAdd) weighted.push({ op: MUTATION_OPS.addLimb, weight: walkBias ? 0.16 : 0.14 });
     if (opts.canAddTwo)
-      weighted.push({ op: MUTATION_OPS.addTwoSegmentLeg, weight: walkBias ? 0.18 : 0.12 });
-    if (opts.canMirror) weighted.push({ op: MUTATION_OPS.mirrorLimb, weight: walkBias ? 0.14 : 0.1 });
-    if (opts.canRemove)
+      weighted.push({ op: MUTATION_OPS.addTwoSegmentLeg, weight: walkBias ? 0.14 : 0.1 });
+    if (opts.canExtend) weighted.push({ op: MUTATION_OPS.extendLimb, weight: walkBias ? 0.14 : 0.1 });
+    if (opts.canAddChain)
+      weighted.push({ op: MUTATION_OPS.addSegmentChain, weight: walkBias ? 0.1 : 0.08 });
+    if (opts.canMirror) weighted.push({ op: MUTATION_OPS.mirrorLimb, weight: walkBias ? 0.1 : 0.08 });
+    if (opts.canRemove && !protectMorphology)
       weighted.push({ op: MUTATION_OPS.removeSubtree, weight: walkBias ? 0.08 : 0.12 });
   } else {
-    // Later / decent fitness: tune joints & oscillators; rarely amputate
+    // Later gens: tune control, but keep non-trivial growth for morphological diversity
     weighted.push({ op: MUTATION_OPS.resize, weight: 0.1 });
-    if (opts.hasAttached) weighted.push({ op: MUTATION_OPS.joint, weight: walkBias ? 0.28 : 0.25 });
-    if (opts.hasNeurons) weighted.push({ op: MUTATION_OPS.neuron, weight: walkBias ? 0.36 : 0.3 });
-    if (opts.canAdd) weighted.push({ op: MUTATION_OPS.addLimb, weight: walkBias ? 0.08 : 0.1 });
+    if (opts.hasAttached) weighted.push({ op: MUTATION_OPS.joint, weight: walkBias ? 0.22 : 0.22 });
+    if (opts.hasNeurons) weighted.push({ op: MUTATION_OPS.neuron, weight: walkBias ? 0.26 : 0.24 });
+    if (opts.canAdd) weighted.push({ op: MUTATION_OPS.addLimb, weight: walkBias ? 0.1 : 0.1 });
     if (opts.canAddTwo)
-      weighted.push({ op: MUTATION_OPS.addTwoSegmentLeg, weight: walkBias ? 0.08 : 0.08 });
+      weighted.push({ op: MUTATION_OPS.addTwoSegmentLeg, weight: walkBias ? 0.1 : 0.08 });
+    if (opts.canExtend) weighted.push({ op: MUTATION_OPS.extendLimb, weight: walkBias ? 0.12 : 0.1 });
+    if (opts.canAddChain)
+      weighted.push({ op: MUTATION_OPS.addSegmentChain, weight: walkBias ? 0.08 : 0.06 });
     if (opts.canMirror) weighted.push({ op: MUTATION_OPS.mirrorLimb, weight: walkBias ? 0.08 : 0.08 });
     if (opts.canRemove && !protectMorphology) {
-      weighted.push({ op: MUTATION_OPS.removeSubtree, weight: walkBias ? 0.03 : 0.08 });
+      weighted.push({ op: MUTATION_OPS.removeSubtree, weight: walkBias ? 0.04 : 0.08 });
     }
   }
 
@@ -145,6 +158,17 @@ function attachOffset(
     Math.max(parent.dimensions[0], parent.dimensions[1], parent.dimensions[2]) * 0.5;
   const radial = parentHalf * (0.85 + rng() * 0.35);
   if (walkBias) {
+    // ~70% classic downward legs; ~30% anterior / lateral for snakes & side limbs
+    if (rng() < 0.3) {
+      const anterior = rng() < 0.5;
+      return anterior
+        ? [-(parentHalf * (0.7 + rng() * 0.4)), (rng() - 0.5) * 0.08, (rng() - 0.5) * 0.1]
+        : [
+            Math.cos(yaw) * radial * 0.6,
+            (rng() - 0.5) * 0.06,
+            Math.sin(yaw) * radial,
+          ];
+    }
     return [
       Math.cos(yaw) * radial,
       -parent.dimensions[1] * (0.35 + rng() * 0.35),
@@ -164,9 +188,24 @@ function walkSwingAxis(rng: () => number): [number, number, number] {
   return pick(axes, rng);
 }
 
-function addSingleLimb(data: DirectGraphData, ctx: EvolutionContext, walkBias: boolean): void {
+/** Leaf nodes (no children) excluding root — preferred sites for distal growth. */
+function leafIds(data: DirectGraphData): string[] {
+  return listNodeIds(data).filter(
+    (id) => id !== data.rootId && data.nodes[id]!.children.length === 0,
+  );
+}
+
+function pickLimbParent(data: DirectGraphData, rng: () => number): string {
   const ids = listNodeIds(data);
-  const parentId = pick(ids, ctx.rng);
+  const leaves = leafIds(data);
+  const r = rng();
+  if (r < 0.5 && leaves.length > 0) return pick(leaves, rng);
+  if (r < 0.8) return data.rootId;
+  return pick(ids, rng);
+}
+
+function addSingleLimb(data: DirectGraphData, ctx: EvolutionContext, walkBias: boolean): void {
+  const parentId = pickLimbParent(data, ctx.rng);
   const parent = data.nodes[parentId]!;
   const childId = uuid(ctx.rng);
   const child: BodyNode = {
@@ -198,6 +237,93 @@ function addSingleLimb(data: DirectGraphData, ctx: EvolutionContext, walkBias: b
       rotation: [0, 0, 0, 1],
     },
   });
+}
+
+/** Append a hinged segment onto a leaf tip — rigid rod → jointed appendage. */
+function extendLimb(data: DirectGraphData, ctx: EvolutionContext, walkBias: boolean): boolean {
+  const tips = leafIds(data);
+  if (tips.length === 0) return false;
+  const tipId = pick(tips, ctx.rng);
+  const tip = data.nodes[tipId]!;
+  const segId = uuid(ctx.rng);
+  const phase =
+    tip.neurons.find((n) => n.kind === 'oscillator')?.phase ?? ctx.rng() * Math.PI * 2;
+  const axis = tip.joint.axis
+    ? ([...tip.joint.axis] as [number, number, number])
+    : walkBias
+      ? walkSwingAxis(ctx.rng)
+      : ([1, 0, 0] as [number, number, number]);
+  const seg: BodyNode = {
+    id: segId,
+    shape: 'capsule',
+    dimensions: [
+      Math.max(0.06, tip.dimensions[0] * 0.85),
+      Math.max(0.12, tip.dimensions[1] * (0.7 + ctx.rng() * 0.3)),
+      Math.max(0.06, tip.dimensions[2] * 0.85),
+    ] as [number, number, number],
+    joint: { type: 'hinge', limits: [-1.1, 0.5], axis },
+    children: [],
+    neurons: limbNeurons(ctx.rng, walkBias, phase + 0.35),
+  };
+  data.nodes[segId] = seg;
+  tip.children.push({
+    childNodeId: segId,
+    transform: {
+      position: [0, -tip.dimensions[1] * 0.85, 0],
+      rotation: [0, 0, 0, 1],
+    },
+  });
+  return true;
+}
+
+/** Short anterior/posterior chain for snake-like body growth. */
+function addSegmentChain(data: DirectGraphData, ctx: EvolutionContext, walkBias: boolean): boolean {
+  const nodeCap = ctx.taskId !== 'swim' ? 28 : 16;
+  const room = nodeCap - listNodeIds(data).length;
+  if (room < 2) return false;
+  const chainLen = Math.min(room, 2 + (ctx.rng() < 0.5 ? 1 : 0)); // 2–3
+  const tips = leafIds(data);
+  // Prefer extending from a leaf tip or root along body axis
+  const startId =
+    tips.length > 0 && ctx.rng() < 0.65 ? pick(tips, ctx.rng) : data.rootId;
+  let parent = data.nodes[startId]!;
+  const basePhase = ctx.rng() * Math.PI * 2;
+  for (let i = 0; i < chainLen; i++) {
+    const id = uuid(ctx.rng);
+    const seg: BodyNode = {
+      id,
+      shape: 'capsule',
+      dimensions: [
+        0.08 + ctx.rng() * 0.05,
+        0.16 + ctx.rng() * 0.1,
+        0.08 + ctx.rng() * 0.05,
+      ] as [number, number, number],
+      joint: {
+        type: 'hinge',
+        limits: [-0.8, 0.8],
+        axis: walkBias ? ([0, 1, 0] as [number, number, number]) : walkSwingAxis(ctx.rng),
+      },
+      children: [],
+      neurons: limbNeurons(ctx.rng, walkBias, basePhase + i * 0.55),
+    };
+    data.nodes[id] = seg;
+    const alongX = walkBias && startId !== data.rootId ? true : ctx.rng() < 0.5;
+    parent.children.push({
+      childNodeId: id,
+      transform: {
+        position: alongX
+          ? ([-parent.dimensions[0] * 0.7 - parent.dimensions[1] * 0.3, 0, 0] as [
+              number,
+              number,
+              number,
+            ])
+          : attachOffset(parent, walkBias, ctx.rng),
+        rotation: [0, 0, 0, 1],
+      },
+    });
+    parent = seg;
+  }
+  return true;
 }
 
 /** Thigh + shin chain — multi-joint appendage in one mutation. */
@@ -349,8 +475,9 @@ function mutateDirectGraph(genotype: Genotype, ctx: EvolutionContext): Genotype 
   const walkBias = ctx.taskId !== 'swim';
   const nodeCap = walkBias ? 28 : 16;
   const lineageFit = lineageFitnessHint(genotype, ctx);
+  // Protect only blocks amputation — growth stays available
   const protectMorphology = lineageFit >= fitnessProtectThreshold(ctx.taskId);
-  const structurePhase = ctx.generation < STRUCTURE_GENS && !protectMorphology;
+  const structurePhase = ctx.generation < STRUCTURE_GENS;
 
   const attachedIds = ids.filter((id) => id !== data.rootId);
   const neuronIds = attachedIds.filter((id) => data.nodes[id]!.neurons.length > 0);
@@ -358,12 +485,15 @@ function mutateDirectGraph(genotype: Genotype, ctx: EvolutionContext): Genotype 
     const subtree = collectSubtreeIds(data, id);
     return !subtree.has(data.rootId) && ids.length - subtree.size >= 2;
   });
+  const tips = leafIds(data);
 
   const room = nodeCap - ids.length;
   const weighted = buildOpWeights({
     walkBias,
     canAdd: room >= 1,
     canAddTwo: room >= 2,
+    canAddChain: room >= 2,
+    canExtend: tips.length > 0 && room >= 1,
     canMirror: attachedIds.length > 0 && room >= 1,
     canRemove: removableIds.length > 0,
     hasAttached: attachedIds.length > 0,
@@ -433,6 +563,20 @@ function mutateDirectGraph(genotype: Genotype, ctx: EvolutionContext): Genotype 
     addSingleLimb(data, ctx, walkBias);
   } else if (op === MUTATION_OPS.addTwoSegmentLeg) {
     addTwoSegmentLeg(data, ctx, walkBias);
+  } else if (op === MUTATION_OPS.extendLimb) {
+    if (!extendLimb(data, ctx, walkBias)) {
+      if (room >= 1) {
+        addSingleLimb(data, ctx, walkBias);
+        op = MUTATION_OPS.addLimb;
+      }
+    }
+  } else if (op === MUTATION_OPS.addSegmentChain) {
+    if (!addSegmentChain(data, ctx, walkBias)) {
+      if (room >= 1) {
+        addSingleLimb(data, ctx, walkBias);
+        op = MUTATION_OPS.addLimb;
+      }
+    }
   } else if (op === MUTATION_OPS.mirrorLimb) {
     if (!mirrorLimb(data, ctx)) {
       // Fallback if mirror couldn't apply

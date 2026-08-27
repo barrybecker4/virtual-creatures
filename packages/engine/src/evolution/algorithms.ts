@@ -30,7 +30,7 @@ const DEFAULT_SPACE: BehaviorSpace = {
   binsPerDim: 10,
   axes: [
     { name: 'Distance', range: [0, 12] },
-    { name: 'Gait', range: [0, 0.4] },
+    { name: 'Limb count', range: [0, 20] },
   ],
 };
 
@@ -55,8 +55,8 @@ export class SimpleGenerationalGA implements EvolutionAlgorithm {
   constructor(
     private readonly crossoverRate = 0.6,
     private readonly eliteCount = 2,
-    /** Mild immigrant injection from the task seed bank (default ~5%). */
-    private readonly immigrantFraction = 0.05,
+    /** Immigrant injection from the task seed bank (default ~15%). */
+    private readonly immigrantFraction = 0.15,
   ) {}
 
   async runGeneration(
@@ -72,10 +72,10 @@ export class SimpleGenerationalGA implements EvolutionAlgorithm {
     const sorted = [...population].sort(
       (a, b) => b.fitness.scalarFitness - a.fitness.scalarFitness,
     );
-    // Allow zero immigrants at small pops / low fraction (no forced slot)
+    // Guarantee ≥1 immigrant when population has room beyond elites
     const immigrantCount = Math.min(
       Math.max(0, n - this.eliteCount),
-      Math.floor(n * this.immigrantFraction),
+      Math.max(n > this.eliteCount ? 1 : 0, Math.floor(n * this.immigrantFraction)),
     );
     const next: Genotype[] = [];
 
@@ -104,6 +104,20 @@ export class SimpleGenerationalGA implements EvolutionAlgorithm {
           generation: ctx.generation + 1,
         };
       }
+      const parentFits = [p1.fitness.scalarFitness, p2.fitness.scalarFitness];
+      const parentFitness = Math.max(...parentFits);
+      const lineageBest = Math.max(
+        parentFitness,
+        typeof child.metadata?.lineageBest === 'number' ? child.metadata.lineageBest : 0,
+      );
+      child = {
+        ...child,
+        metadata: {
+          ...child.metadata,
+          parentFitness,
+          lineageBest,
+        },
+      };
       child = await ops.mutation.mutate(child, ctx);
       next.push(child);
     }

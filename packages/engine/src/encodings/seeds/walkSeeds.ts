@@ -2,9 +2,62 @@ import type { BodyNode, Genotype } from '../../types.js';
 import { DirectGraphBuilder, defaultNeurons, gatedWalkNeurons } from './builder.js';
 import { MorphologySeed, type AssembledGraph, type TaskSeedBank } from './morphologySeed.js';
 
-export type WalkSeedKind = 'biped' | 'quad' | 'crawler';
+export type WalkSeedKind =
+  | 'monopod'
+  | 'biped'
+  | 'quad'
+  | 'hexapod'
+  | 'octopod'
+  | 'snake'
+  | 'crawler';
 
-const WALK_SEEDS: WalkSeedKind[] = ['biped', 'quad', 'crawler'];
+const WALK_SEEDS: WalkSeedKind[] = [
+  'monopod',
+  'biped',
+  'quad',
+  'hexapod',
+  'octopod',
+  'snake',
+  'crawler',
+];
+
+/** Single strong hinged leg — hopper / monopod bias. */
+export class MonopodWalkSeed extends MorphologySeed {
+  readonly template = 'walk-monopod';
+
+  assemble(b: DirectGraphBuilder): AssembledGraph {
+    const torsoId = b.id();
+    const thighId = b.id();
+    const shinId = b.id();
+    const phase = b.rng() * Math.PI * 2;
+
+    const nodes: Record<string, BodyNode> = {
+      [torsoId]: b.node(torsoId, 'box', [0.32, 0.28, 0.28], 'fixed', defaultNeurons(b.rng)),
+      [thighId]: b.node(
+        thighId,
+        'capsule',
+        [0.14, 0.5, 0.14],
+        'hinge',
+        gatedWalkNeurons(b.rng, phase),
+      ),
+      [shinId]: b.node(
+        shinId,
+        'capsule',
+        [0.12, 0.42, 0.12],
+        'hinge',
+        gatedWalkNeurons(b.rng, phase + 0.4),
+      ),
+    };
+    nodes[thighId]!.joint.limits = [-1.2, 1.0];
+    nodes[shinId]!.joint.limits = [-1.3, 0.3];
+    nodes[thighId]!.joint.axis = [1, 0, 0];
+    nodes[shinId]!.joint.axis = [1, 0, 0];
+
+    b.attach(nodes, torsoId, thighId, [0, -0.28, 0]);
+    b.attach(nodes, thighId, shinId, [0, -0.42, 0.02]);
+    return { rootId: torsoId, nodes };
+  }
+}
 
 /** Minimal biped: torso + two thigh/foot chains, antiphase oscillators. */
 export class BipedWalkSeed extends MorphologySeed {
@@ -86,6 +139,98 @@ export class QuadrupedWalkSeed extends MorphologySeed {
   }
 }
 
+function attachRadialLegs(
+  b: DirectGraphBuilder,
+  nodes: Record<string, BodyNode>,
+  torsoId: string,
+  count: number,
+  legLen: number,
+  y: number,
+  radial: number,
+): void {
+  const base = b.rng() * Math.PI * 2;
+  for (let i = 0; i < count; i++) {
+    const id = b.id();
+    const yaw = (i / count) * Math.PI * 2;
+    const phase = base + (i % 2 === 0 ? 0 : Math.PI) + (i / count) * 0.4;
+    nodes[id] = b.node(
+      id,
+      'capsule',
+      [0.08, legLen, 0.08],
+      'hinge',
+      gatedWalkNeurons(b.rng, phase),
+    );
+    nodes[id]!.joint.axis = [1, 0, 0];
+    b.attach(
+      nodes,
+      torsoId,
+      id,
+      [Math.cos(yaw) * radial, y, Math.sin(yaw) * radial * 0.9],
+      Math.sin(yaw) < 0,
+    );
+  }
+}
+
+/** Six downward legs around a low torso. */
+export class HexapodWalkSeed extends MorphologySeed {
+  readonly template = 'walk-hexapod';
+
+  assemble(b: DirectGraphBuilder): AssembledGraph {
+    const torsoId = b.id();
+    const nodes: Record<string, BodyNode> = {
+      [torsoId]: b.node(torsoId, 'box', [0.5, 0.16, 0.36], 'fixed', defaultNeurons(b.rng)),
+    };
+    attachRadialLegs(b, nodes, torsoId, 6, 0.32, -0.16, 0.22);
+    return { rootId: torsoId, nodes };
+  }
+}
+
+/** Eight downward legs — high-contact multipod. */
+export class OctopodWalkSeed extends MorphologySeed {
+  readonly template = 'walk-octopod';
+
+  assemble(b: DirectGraphBuilder): AssembledGraph {
+    const torsoId = b.id();
+    const nodes: Record<string, BodyNode> = {
+      [torsoId]: b.node(torsoId, 'box', [0.55, 0.14, 0.4], 'fixed', defaultNeurons(b.rng)),
+    };
+    attachRadialLegs(b, nodes, torsoId, 8, 0.28, -0.14, 0.24);
+    return { rootId: torsoId, nodes };
+  }
+}
+
+/** Serial capsule chain with lateral hinges and traveling-wave phases. */
+export class SnakeWalkSeed extends MorphologySeed {
+  readonly template = 'walk-snake';
+
+  assemble(b: DirectGraphBuilder): AssembledGraph {
+    const segmentCount = 4 + Math.floor(b.rng() * 3); // 4–6
+    const headId = b.id();
+    const basePhase = b.rng() * Math.PI * 2;
+    const freq = 0.55 + b.rng() * 0.25;
+
+    const nodes: Record<string, BodyNode> = {
+      [headId]: b.node(headId, 'capsule', [0.12, 0.22, 0.12], 'fixed', defaultNeurons(b.rng, 0.7)),
+    };
+
+    let prevId = headId;
+    for (let i = 0; i < segmentCount; i++) {
+      const id = b.id();
+      const phase = basePhase + i * 0.55;
+      const neurons = gatedWalkNeurons(b.rng, phase);
+      const osc = neurons.find((n) => n.kind === 'oscillator');
+      if (osc) osc.frequency = freq;
+      nodes[id] = b.node(id, 'capsule', [0.1, 0.2 + b.rng() * 0.06, 0.1], 'hinge', neurons);
+      nodes[id]!.joint.axis = [0, 1, 0]; // yaw undulation in horizontal plane
+      nodes[id]!.joint.limits = [-0.7, 0.7];
+      const spacing = -(nodes[prevId]!.dimensions[1] * 0.75);
+      b.attach(nodes, prevId, id, [spacing, 0, 0]);
+      prevId = id;
+    }
+    return { rootId: headId, nodes };
+  }
+}
+
 /** Low torso with lateral swinging limbs. */
 export class CrawlerWalkSeed extends MorphologySeed {
   readonly template = 'walk-crawler';
@@ -136,8 +281,16 @@ export class WalkSeedBank implements TaskSeedBank {
 
 export function walkSeed(kind: WalkSeedKind): MorphologySeed {
   switch (kind) {
+    case 'monopod':
+      return new MonopodWalkSeed();
     case 'quad':
       return new QuadrupedWalkSeed();
+    case 'hexapod':
+      return new HexapodWalkSeed();
+    case 'octopod':
+      return new OctopodWalkSeed();
+    case 'snake':
+      return new SnakeWalkSeed();
     case 'crawler':
       return new CrawlerWalkSeed();
     default:
@@ -151,8 +304,24 @@ export function createSeedWalker(rng: () => number, generation = 0) {
   return new BipedWalkSeed().create(rng, generation);
 }
 
+export function createSeedMonopod(rng: () => number, generation = 0) {
+  return new MonopodWalkSeed().create(rng, generation);
+}
+
 export function createSeedQuadruped(rng: () => number, generation = 0) {
   return new QuadrupedWalkSeed().create(rng, generation);
+}
+
+export function createSeedHexapod(rng: () => number, generation = 0) {
+  return new HexapodWalkSeed().create(rng, generation);
+}
+
+export function createSeedOctopod(rng: () => number, generation = 0) {
+  return new OctopodWalkSeed().create(rng, generation);
+}
+
+export function createSeedSnake(rng: () => number, generation = 0) {
+  return new SnakeWalkSeed().create(rng, generation);
 }
 
 export function createSeedCrawler(rng: () => number, generation = 0) {

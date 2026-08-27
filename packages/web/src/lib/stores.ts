@@ -42,7 +42,7 @@ export const setup = writable<RunSetup>({
   crossover: 'subtree',
   selection: 'tournament',
   algorithm: 'generational',
-  populationSize: 10,
+  populationSize: 24,
   generations: 8,
   seed: 42,
   llmBaseUrl: 'http://127.0.0.1:8791',

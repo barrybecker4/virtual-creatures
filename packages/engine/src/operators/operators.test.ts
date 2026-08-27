@@ -197,7 +197,7 @@ describe('MAP-Elites', () => {
     const snap = map.snapshot();
     expect(snap.occupied).toBe(2);
     expect(snap.axes[0].name).toBe('Distance');
-    expect(snap.axes[1].name).toBe('Gait');
+    expect(snap.axes[1].name).toBe('Limb count');
   });
 });
 
@@ -248,10 +248,39 @@ describe('LLM edit application', () => {
     const cd = asDirectGraph(child);
     expect(cd.nodes[cd.rootId]!.dimensions[0]).toBe(0.5);
   });
+
+  it('applies LLM-provided child transforms', () => {
+    const g = createSeedDirectGraph(createRng(2));
+    const data = asDirectGraph(g);
+    const movedPos: [number, number, number] = [0.05, -0.5, 0.22];
+    const nodes = Object.values(data.nodes).map((n) => ({
+      id: n.id,
+      shape: n.shape,
+      dimensions: n.dimensions,
+      joint: { type: n.joint.type, limits: n.joint.limits as [number, number] },
+      children: n.children.map((c) => ({
+        id: c.childNodeId,
+        position:
+          n.id === data.rootId && n.children[0]?.childNodeId === c.childNodeId
+            ? movedPos
+            : ([...c.transform.position] as [number, number, number]),
+        rotation: [...c.transform.rotation] as [number, number, number, number],
+      })),
+    }));
+    const child = applyLLMEdit(
+      g,
+      { nodes, rootId: data.rootId, reasoning: 'reposition first limb downward' },
+      ctx(4),
+    );
+    const cd = asDirectGraph(child);
+    const edge = cd.nodes[cd.rootId]!.children[0];
+    expect(edge).toBeDefined();
+    expect(edge!.transform.position).toEqual(movedPos);
+  });
 });
 
 describe('plateauMacroProbability', () => {
-  it('falls when fitness flattens so micro mutation dominates', () => {
+  it('rises when fitness flattens so LLM macros can escape plateaus', () => {
     const flat: EvolutionContext = {
       ...ctx(),
       populationHistory: Array.from({ length: 6 }, () => [
@@ -264,6 +293,7 @@ describe('plateauMacroProbability', () => {
         { genotypeId: 'a', scalarFitness: i * 0.5 },
       ]),
     };
-    expect(plateauMacroProbability(flat)).toBeLessThan(plateauMacroProbability(rising));
+    expect(plateauMacroProbability(flat)).toBeGreaterThan(plateauMacroProbability(rising));
+    expect(plateauMacroProbability(flat)).toBeGreaterThanOrEqual(0.4);
   });
 });

@@ -35,7 +35,11 @@ export {
   WalkSeedBank,
   walkSeedBank,
   createSeedWalker,
+  createSeedMonopod,
   createSeedQuadruped,
+  createSeedHexapod,
+  createSeedOctopod,
+  createSeedSnake,
   createSeedCrawler,
   createWalkSeed,
 } from './walkSeeds.js';

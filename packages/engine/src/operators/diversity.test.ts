@@ -4,7 +4,11 @@ import {
   createImmigrantSeed,
   createSeedCrawler,
   createSeedDualPaddleSwimmer,
+  createSeedHexapod,
+  createSeedMonopod,
+  createSeedOctopod,
   createSeedQuadruped,
+  createSeedSnake,
   createSeedSwimmer,
   createSeedTailSwimmer,
   createSeedWalker,
@@ -33,15 +37,40 @@ function ctx(seed = 1, generation = 0): EvolutionContext {
 }
 
 describe('seed bank diversity', () => {
-  it('provides at least 3 distinct walk morphologies', () => {
+  it('provides at least 6 distinct walk morphologies', () => {
     const templates = [
-      createSeedWalker(createRng(1)).metadata?.seedTemplate,
-      createSeedQuadruped(createRng(2)).metadata?.seedTemplate,
-      createSeedCrawler(createRng(3)).metadata?.seedTemplate,
+      createSeedMonopod(createRng(1)).metadata?.seedTemplate,
+      createSeedWalker(createRng(2)).metadata?.seedTemplate,
+      createSeedQuadruped(createRng(3)).metadata?.seedTemplate,
+      createSeedHexapod(createRng(4)).metadata?.seedTemplate,
+      createSeedOctopod(createRng(5)).metadata?.seedTemplate,
+      createSeedSnake(createRng(6)).metadata?.seedTemplate,
+      createSeedCrawler(createRng(7)).metadata?.seedTemplate,
     ];
-    expect(new Set(templates).size).toBe(3);
-    expect(listNodeIds(asDirectGraph(createSeedQuadruped(createRng(2)))).length).toBe(5);
-    expect(listNodeIds(asDirectGraph(createSeedCrawler(createRng(3)))).length).toBe(5);
+    expect(new Set(templates).size).toBe(7);
+    expect(listNodeIds(asDirectGraph(createSeedMonopod(createRng(1)))).length).toBe(3);
+    expect(listNodeIds(asDirectGraph(createSeedQuadruped(createRng(3)))).length).toBe(5);
+    expect(listNodeIds(asDirectGraph(createSeedHexapod(createRng(4)))).length).toBe(7);
+    expect(listNodeIds(asDirectGraph(createSeedOctopod(createRng(5)))).length).toBe(9);
+    expect(listNodeIds(asDirectGraph(createSeedSnake(createRng(6)))).length).toBeGreaterThanOrEqual(
+      5,
+    );
+    expect(listNodeIds(asDirectGraph(createSeedCrawler(createRng(7)))).length).toBe(5);
+  });
+
+  it('snake seed is a serial chain (depth ≥ 3 from root)', () => {
+    const g = asDirectGraph(createSeedSnake(createRng(11)));
+    let depth = 0;
+    let current = g.rootId;
+    const visited = new Set<string>();
+    while (!visited.has(current)) {
+      visited.add(current);
+      const node = g.nodes[current]!;
+      if (node.children.length === 0) break;
+      depth += 1;
+      current = node.children[0]!.childNodeId;
+    }
+    expect(depth).toBeGreaterThanOrEqual(3);
   });
 
   it('provides at least 3 distinct swim morphologies', () => {
@@ -62,12 +91,12 @@ describe('seed bank diversity', () => {
   it('createWalkSeed / createSwimSeed cycle templates', () => {
     const rng = createRng(99);
     const walkTags = new Set(
-      Array.from({ length: 12 }, () => createWalkSeed(rng).metadata?.seedTemplate),
+      Array.from({ length: 28 }, () => createWalkSeed(rng).metadata?.seedTemplate),
     );
     const swimTags = new Set(
       Array.from({ length: 16 }, () => createSwimSeed(rng).metadata?.seedTemplate),
     );
-    expect(walkTags.size).toBeGreaterThanOrEqual(2);
+    expect(walkTags.size).toBeGreaterThanOrEqual(5);
     expect(swimTags.size).toBeGreaterThanOrEqual(2);
   });
 });
@@ -122,7 +151,7 @@ describe('generational immigrants', () => {
     expect(createImmigrantSeed(rng, 'walk', 1).metadata?.immigrant).toBe(true);
   });
 
-  it('default immigrant fraction may inject zero at small population sizes', async () => {
+  it('default immigrant fraction guarantees ≥1 slot for small populations', async () => {
     const pop: ScoredGenotype[] = Array.from({ length: 8 }, (_, i) => {
       const g = createSeedWalker(createRng(10 + i));
       return {
@@ -130,7 +159,7 @@ describe('generational immigrants', () => {
         fitness: { genotypeId: g.id, scalarFitness: i },
       };
     });
-    const ga = new SimpleGenerationalGA(); // default 0.05 → floor(0.4)=0
+    const ga = new SimpleGenerationalGA(); // default 0.15 → max(1, floor(1.2))=1
     const next = await ga.runGeneration(
       pop,
       {
@@ -141,7 +170,7 @@ describe('generational immigrants', () => {
       ctx(5, 0),
     );
     expect(next).toHaveLength(8);
-    expect(next.filter((g) => g.metadata?.immigrant === true)).toHaveLength(0);
+    expect(next.filter((g) => g.metadata?.immigrant === true).length).toBeGreaterThanOrEqual(1);
   });
 });
 
@@ -202,6 +231,30 @@ describe('offspring diversity', () => {
     const unique = new Set(next.map((g) => JSON.stringify(g.data)));
     // Mutated offspring / different genomes exist alongside preserved elites
     expect(unique.size).toBeGreaterThan(1);
+  });
+});
+
+describe('structure mutations', () => {
+  it('extendLimb / chain growth appears within structure-phase mutates on a monopod', async () => {
+    const mut = new RandomMutation();
+    const base = createSeedMonopod(createRng(42));
+    const baseCount = listNodeIds(asDirectGraph(base)).length;
+    let grew = false;
+    let multiSegmentTip = false;
+    for (let i = 0; i < 40; i++) {
+      const child = await mut.mutate(base, ctx(100 + i, 2));
+      const data = asDirectGraph(child);
+      const count = listNodeIds(data).length;
+      expect(count).toBeLessThanOrEqual(28);
+      if (count > baseCount) grew = true;
+      // Tip has a child → distal extension happened somewhere in lineage of this mutate
+      for (const n of Object.values(data.nodes)) {
+        if (n.id === data.rootId) continue;
+        if (n.children.length > 0) multiSegmentTip = true;
+      }
+      if (grew && multiSegmentTip) break;
+    }
+    expect(grew || multiSegmentTip).toBe(true);
   });
 });
 

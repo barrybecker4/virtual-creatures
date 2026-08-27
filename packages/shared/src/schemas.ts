@@ -1,5 +1,15 @@
 import { z } from 'zod';
 
+/** Child edge as seen by the LLM — id plus optional attach transform. */
+export const LLMChildRefSchema = z.union([
+  z.string(),
+  z.object({
+    id: z.string(),
+    position: z.tuple([z.number(), z.number(), z.number()]).optional(),
+    rotation: z.tuple([z.number(), z.number(), z.number(), z.number()]).optional(),
+  }),
+]);
+
 /** Compact LLM-editable body node (structured output). */
 export const LLMBodyNodeSchema = z.object({
   id: z.string(),
@@ -10,7 +20,7 @@ export const LLMBodyNodeSchema = z.object({
     limits: z.tuple([z.number(), z.number()]),
     axis: z.tuple([z.number(), z.number(), z.number()]).optional(),
   }),
-  children: z.array(z.string()),
+  children: z.array(LLMChildRefSchema),
   neurons: z
     .array(
       z.object({
@@ -26,13 +36,14 @@ export const LLMBodyNodeSchema = z.object({
 });
 
 export const LLMGenotypeSchema = z.object({
-  nodes: z.array(LLMBodyNodeSchema).min(1).max(24),
+  nodes: z.array(LLMBodyNodeSchema).min(1).max(28),
   rootId: z.string(),
   reasoning: z.string(),
 });
 
 export type LLMBodyNode = z.infer<typeof LLMBodyNodeSchema>;
 export type LLMGenotypeEdit = z.infer<typeof LLMGenotypeSchema>;
+export type LLMChildRef = z.infer<typeof LLMChildRefSchema>;
 
 export const CreateRunSchema = z.object({
   name: z.string().min(1).max(128),
