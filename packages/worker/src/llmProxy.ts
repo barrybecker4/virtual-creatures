@@ -176,7 +176,7 @@ function parseJsonFromText(text: string): unknown | undefined {
   try {
     return JSON.parse(candidate);
   } catch {
-    const match = candidate.match(/\{[\s\S]*\}/);
+    const match = candidate.match(/{[\s\S]*}/);
     if (!match) return undefined;
     try {
       return JSON.parse(match[0]);

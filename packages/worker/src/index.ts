@@ -32,7 +32,7 @@ function json(data: unknown, status = 200): Response {
 export class EvolutionRun implements DurableObject {
   constructor(
     private state: DurableObjectState,
-    private env: Env,
+    _env: Env,
   ) {}
 
   async fetch(request: Request): Promise<Response> {

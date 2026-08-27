@@ -1,6 +1,6 @@
 import { createSeedCppn } from '../encodings/cppn.js';
 import { createSeedDirectGraph } from '../encodings/directGraph.js';
-import { MapElitesAlgorithm, SimpleGenerationalGA, type ArchiveSnapshot } from '../evolution/algorithms.js';
+import { MapElitesAlgorithm, SimpleGenerationalGA, type ArchiveSnapshot } from './algorithms.js';
 import { RandomMutation } from '../operators/randomMutation.js';
 import { NoveltySearchSelection, TournamentSelection } from '../operators/selection.js';
 import { SubtreeCrossover } from '../operators/subtreeCrossover.js';
@@ -131,10 +131,7 @@ export async function evaluatePopulation(
     const best = scored.reduce((a, b) =>
       a.fitness.scalarFitness >= b.fitness.scalarFitness ? a : b,
     );
-    const withReplay = await evaluateGenotype(best.genotype, taskId, {
-      recordReplay: true,
-    });
-    best.fitness = withReplay;
+    best.fitness = await evaluateGenotype(best.genotype, taskId, { recordReplay: true });
   }
 
   return scored;
