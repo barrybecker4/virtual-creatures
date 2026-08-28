@@ -186,7 +186,7 @@ export const SWIM_SURFACE_Y = 2.2;
 /** Climb staircase geometry — shared by physics world and 3D viewer. */
 export const CLIMB_STEP_RISE = 0.15;
 export const CLIMB_STEP_RUN = 0.4;
-export const CLIMB_STEP_COUNT = 12;
+export const CLIMB_STEP_COUNT = 24;
 export const CLIMB_STEP_WIDTH = 1.2;
 export const CLIMB_STAIRS_START_X = 0.5;
 export const CLIMB_SUMMIT_Y = CLIMB_STEP_COUNT * CLIMB_STEP_RISE;
