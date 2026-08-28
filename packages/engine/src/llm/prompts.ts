@@ -36,7 +36,7 @@ function taskHints(
   const early = generation < 20;
   if (taskId === 'climb') {
     return [
-      `Climb fitness = reach score toward summit target (${CLIMB_TARGET.join(', ')}) only after an elevation gate (height gain + forward progress on the stairs).`,
+      `Climb fitness is dominated by height on the stairs (squared height progress), with a secondary bonus for reaching the summit target (${CLIMB_TARGET.join(', ')}). Walking beside the stair wall scores zero.`,
       `Stairs rise along +X; reward multi-limb stepping, segmented legs that reach forward/up, and stable footholds on successive treads.`,
       `Explore bipeds, multipods, and jointed multi-segment legs. Prefer limbs that can plant on higher steps without tumbling off sideways.`,
       `Leg attachments should reach toward the ground and slightly forward (+X). You CAN set each child's position/rotation.`,

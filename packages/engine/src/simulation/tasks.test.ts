@@ -1,8 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import type { SimulationState } from '../types.js';
 import {
-  CLIMB_ELEVATION_GATE_RISE,
   CLIMB_ELEVATION_GATE_X,
+  CLIMB_STAIRS_START_X,
+  CLIMB_STEP_COUNT,
+  CLIMB_STEP_RUN,
+  CLIMB_SUMMIT_Y,
   CLIMB_TARGET,
   climbTask,
   swimTask,
@@ -155,40 +158,73 @@ describe('climbTask scoring', () => {
     expect(scored.raw?.exploded).toBe(1);
   });
 
-  it('returns zero when near target but elevation gate fails', () => {
-    const noHeight = climbTask.score(
+  it('returns zero when near target horizontally but still on the ground', () => {
+    const besideWall = climbTask.score(
       baseState({
         initialComPosition: [0, 1.15, 0],
-        comPosition: [CLIMB_TARGET[0], 1.15, 0],
-        maxComHeight: 1.15, // no height gain
+        comPosition: [CLIMB_TARGET[0], 0.6, 0],
+        maxComHeight: 1.2,
       }),
     );
-    expect(noHeight.raw?.gatePassed).toBe(0);
-    expect(noHeight.scalarFitness).toBe(0);
+    expect(besideWall.raw?.onStairs).toBe(0);
+    expect(besideWall.raw?.gatePassed).toBe(0);
+    expect(besideWall.scalarFitness).toBe(0);
+  });
 
+  it('returns zero when elevation gate fails', () => {
     const noProgress = climbTask.score(
       baseState({
         initialComPosition: [0, 1.15, 0],
-        comPosition: [0.2, CLIMB_TARGET[1], 0], // x short of gate
-        maxComHeight: 1.15 + CLIMB_ELEVATION_GATE_RISE + 0.1,
+        comPosition: [0.2, CLIMB_TARGET[1], 0],
+        maxComHeight: CLIMB_TARGET[1],
       }),
     );
     expect(noProgress.raw?.gatePassed).toBe(0);
     expect(noProgress.scalarFitness).toBe(0);
   });
 
-  it('scores positively when gate passes and close to target', () => {
-    const scored = climbTask.score(
+  it('scores a mid-stair climber above a ground-level approach', () => {
+    const midY = CLIMB_SUMMIT_Y * 0.5;
+    const midX = CLIMB_STAIRS_START_X + CLIMB_STEP_COUNT * 0.5 * CLIMB_STEP_RUN;
+    const climber = climbTask.score(
+      baseState({
+        initialComPosition: [0, 1.15, 0],
+        comPosition: [midX, midY + 0.35, 0],
+        maxComHeight: midY + 0.4,
+      }),
+    );
+    const ground = climbTask.score(
+      baseState({
+        initialComPosition: [0, 1.15, 0],
+        comPosition: [CLIMB_TARGET[0], 0.6, 0],
+        maxComHeight: 1.25,
+      }),
+    );
+    expect(climber.raw?.gatePassed).toBe(1);
+    expect(climber.scalarFitness).toBeGreaterThan(ground.scalarFitness);
+    expect(ground.scalarFitness).toBe(0);
+  });
+
+  it('scores summit arrival highest', () => {
+    const summit = climbTask.score(
       baseState({
         initialComPosition: [0, 1.15, 0],
         comPosition: [...CLIMB_TARGET],
-        maxComHeight: 1.15 + CLIMB_ELEVATION_GATE_RISE + 0.2,
+        maxComHeight: CLIMB_TARGET[1],
       }),
     );
-    expect(scored.raw?.gatePassed).toBe(1);
-    expect(scored.raw?.distanceToTarget).toBeCloseTo(0, 5);
-    expect(scored.scalarFitness).toBeCloseTo(10, 5);
-    expect(CLIMB_TARGET[0]).toBeGreaterThanOrEqual(CLIMB_ELEVATION_GATE_X);
+    const midY = CLIMB_SUMMIT_Y * 0.4;
+    const midX = CLIMB_STAIRS_START_X + CLIMB_STEP_COUNT * 0.4 * CLIMB_STEP_RUN;
+    const mid = climbTask.score(
+      baseState({
+        initialComPosition: [0, 1.15, 0],
+        comPosition: [midX, midY + 0.35, 0],
+        maxComHeight: midY + 0.4,
+      }),
+    );
+    expect(summit.raw?.gatePassed).toBe(1);
+    expect(summit.scalarFitness).toBeGreaterThan(mid.scalarFitness);
+    expect(summit.scalarFitness).toBeGreaterThan(5);
   });
 });
 
