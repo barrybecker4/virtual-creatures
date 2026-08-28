@@ -19,7 +19,7 @@
   let error = $state<string | null>(null);
   let loading = $state(true);
   let busy = $state(false);
-  let filterTask = $state<'walk' | 'jump' | 'reach' | 'swim' | ''>($setup.taskId);
+  let filterTask = $state<'walk' | 'jump' | 'reach' | 'swim' | 'climb' | ''>($setup.taskId);
   let filterEncoding = $state<'direct-graph' | 'cppn' | ''>($setup.encoding);
   let selected = $state<EliteRow | null>(null);
 
@@ -109,6 +109,7 @@
         <option value="jump">Jump</option>
         <option value="reach">Reach</option>
         <option value="swim">Swim</option>
+        <option value="climb">Climb</option>
       </select>
     </label>
     <label>

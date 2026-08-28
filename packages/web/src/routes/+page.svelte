@@ -41,7 +41,7 @@
   import type { EvolutionResumeState } from '@vc/engine';
 
   const tips = {
-    task: 'Fitness objective. Walk/swim maximize distance; jump maximizes height; reach scores proximity to a target.',
+    task: 'Fitness objective. Walk/swim maximize distance; jump maximizes height; reach scores proximity to a target; climb reaches a summit atop stairs (with an elevation gate).',
     encoding:
       'How bodies are represented. Direct graph is an articulated limb tree (Sims-style). CPPN grows soft-body voxel morphology.',
     mutation:
@@ -723,6 +723,7 @@
           <option value="jump">Jump (height)</option>
           <option value="reach">Reach target</option>
           <option value="swim">Swim (distance)</option>
+          <option value="climb">Climb (stairs)</option>
         </select>
       </label>
     </Tip>
@@ -868,7 +869,7 @@
     </div>
 
     <div class="viewer-wrap">
-      <CreatureViewer frames={$bestReplay} />
+      <CreatureViewer frames={$bestReplay} taskId={$setup.taskId} />
     </div>
 
     <div class="pop-grid-wrap">

@@ -1,6 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import type { SimulationState } from '../types.js';
-import { swimTask, walkTask } from './tasks.js';
+import {
+  CLIMB_ELEVATION_GATE_RISE,
+  CLIMB_ELEVATION_GATE_X,
+  CLIMB_TARGET,
+  climbTask,
+  swimTask,
+  walkTask,
+} from './tasks.js';
 
 function baseState(overrides: Partial<SimulationState> = {}): SimulationState {
   return {
@@ -132,6 +139,56 @@ describe('walkTask scoring', () => {
   it('uses Distance × Limb count behavior axes', () => {
     expect(walkTask.behaviorSpace.axes[0].name).toBe('Distance');
     expect(walkTask.behaviorSpace.axes[1].name).toBe('Limb count');
+  });
+});
+
+describe('climbTask scoring', () => {
+  it('returns zero fitness when exploded', () => {
+    const scored = climbTask.score(
+      baseState({
+        exploded: true,
+        comPosition: [...CLIMB_TARGET],
+        maxComHeight: CLIMB_TARGET[1] + 1,
+      }),
+    );
+    expect(scored.scalarFitness).toBe(0);
+    expect(scored.raw?.exploded).toBe(1);
+  });
+
+  it('returns zero when near target but elevation gate fails', () => {
+    const noHeight = climbTask.score(
+      baseState({
+        initialComPosition: [0, 1.15, 0],
+        comPosition: [CLIMB_TARGET[0], 1.15, 0],
+        maxComHeight: 1.15, // no height gain
+      }),
+    );
+    expect(noHeight.raw?.gatePassed).toBe(0);
+    expect(noHeight.scalarFitness).toBe(0);
+
+    const noProgress = climbTask.score(
+      baseState({
+        initialComPosition: [0, 1.15, 0],
+        comPosition: [0.2, CLIMB_TARGET[1], 0], // x short of gate
+        maxComHeight: 1.15 + CLIMB_ELEVATION_GATE_RISE + 0.1,
+      }),
+    );
+    expect(noProgress.raw?.gatePassed).toBe(0);
+    expect(noProgress.scalarFitness).toBe(0);
+  });
+
+  it('scores positively when gate passes and close to target', () => {
+    const scored = climbTask.score(
+      baseState({
+        initialComPosition: [0, 1.15, 0],
+        comPosition: [...CLIMB_TARGET],
+        maxComHeight: 1.15 + CLIMB_ELEVATION_GATE_RISE + 0.2,
+      }),
+    );
+    expect(scored.raw?.gatePassed).toBe(1);
+    expect(scored.raw?.distanceToTarget).toBeCloseTo(0, 5);
+    expect(scored.scalarFitness).toBeCloseTo(10, 5);
+    expect(CLIMB_TARGET[0]).toBeGreaterThanOrEqual(CLIMB_ELEVATION_GATE_X);
   });
 });
 

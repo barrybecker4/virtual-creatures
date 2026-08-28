@@ -1,15 +1,26 @@
 <script lang="ts">
   import { onDestroy, onMount } from 'svelte';
   import type { SimulationFrame } from '@vc/engine';
+  import {
+    CLIMB_PLATFORM_DEPTH,
+    CLIMB_STAIRS_START_X,
+    CLIMB_STEP_COUNT,
+    CLIMB_STEP_RISE,
+    CLIMB_STEP_RUN,
+    CLIMB_STEP_WIDTH,
+    CLIMB_SUMMIT_Y,
+    CLIMB_TARGET,
+  } from '@vc/engine';
   import * as THREE from 'three';
   import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 
   interface Props {
     frames?: SimulationFrame[] | null;
     playing?: boolean;
+    taskId?: string | null;
   }
 
-  let { frames = null, playing = true }: Props = $props();
+  let { frames = null, playing = true, taskId = null }: Props = $props();
 
   let canvas: HTMLCanvasElement;
   let renderer: THREE.WebGLRenderer;
@@ -17,11 +28,13 @@
   let camera: THREE.PerspectiveCamera;
   let controls: OrbitControls;
   let partMeshes = new Map<string, THREE.Mesh>();
+  let climbGroup: THREE.Group | null = null;
   let frameIndex = $state(0);
   let playbackTime = $state(0);
   let lastTick = 0;
   let raf = 0;
   let disposed = false;
+  let sceneReady = $state(false);
 
   /** Keep the camera target on the creature as it moves. */
   let follow = $state(true);
@@ -107,6 +120,66 @@
       else m.material.dispose();
     }
     partMeshes.clear();
+  }
+
+  function clearClimbGeometry() {
+    if (!climbGroup || !scene) return;
+    scene.remove(climbGroup);
+    climbGroup.traverse((obj) => {
+      if (obj instanceof THREE.Mesh) {
+        obj.geometry.dispose();
+        if (Array.isArray(obj.material)) obj.material.forEach((x) => x.dispose());
+        else obj.material.dispose();
+      }
+    });
+    climbGroup = null;
+  }
+
+  function buildClimbGeometry() {
+    if (!scene) return;
+    clearClimbGeometry();
+    const group = new THREE.Group();
+    const stepMat = new THREE.MeshStandardMaterial({
+      color: 0x4a6358,
+      roughness: 0.85,
+      metalness: 0.05,
+    });
+    for (let i = 0; i < CLIMB_STEP_COUNT; i++) {
+      const rise = (i + 1) * CLIMB_STEP_RISE;
+      const cx = CLIMB_STAIRS_START_X + i * CLIMB_STEP_RUN + CLIMB_STEP_RUN * 0.5;
+      const mesh = new THREE.Mesh(
+        new THREE.BoxGeometry(CLIMB_STEP_RUN, rise, CLIMB_STEP_WIDTH),
+        stepMat.clone(),
+      );
+      mesh.position.set(cx, rise * 0.5, 0);
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      group.add(mesh);
+    }
+    const stairsEndX = CLIMB_STAIRS_START_X + CLIMB_STEP_COUNT * CLIMB_STEP_RUN;
+    const plat = new THREE.Mesh(
+      new THREE.BoxGeometry(CLIMB_PLATFORM_DEPTH, CLIMB_SUMMIT_Y, CLIMB_STEP_WIDTH),
+      stepMat.clone(),
+    );
+    plat.position.set(stairsEndX + CLIMB_PLATFORM_DEPTH * 0.5, CLIMB_SUMMIT_Y * 0.5, 0);
+    plat.castShadow = true;
+    plat.receiveShadow = true;
+    group.add(plat);
+
+    const marker = new THREE.Mesh(
+      new THREE.SphereGeometry(0.12, 16, 12),
+      new THREE.MeshStandardMaterial({
+        color: 0xffe066,
+        emissive: 0xffaa00,
+        emissiveIntensity: 0.85,
+        roughness: 0.35,
+      }),
+    );
+    marker.position.set(CLIMB_TARGET[0], CLIMB_TARGET[1], CLIMB_TARGET[2]);
+    group.add(marker);
+
+    scene.add(group);
+    climbGroup = group;
   }
 
   function resetView() {
@@ -210,6 +283,7 @@
     });
     ro.observe(canvas.parentElement ?? canvas);
 
+    sceneReady = true;
     tick(performance.now());
 
     return () => {
@@ -219,8 +293,16 @@
       ro.disconnect();
       controls.dispose();
       clearMeshes();
+      clearClimbGeometry();
       renderer.dispose();
     };
+  });
+
+  $effect(() => {
+    const id = taskId;
+    if (!sceneReady) return;
+    if (id === 'climb') buildClimbGeometry();
+    else clearClimbGeometry();
   });
 
   let appliedFrames: SimulationFrame[] | null = null;

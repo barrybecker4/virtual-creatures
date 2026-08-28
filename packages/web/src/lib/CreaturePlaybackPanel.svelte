@@ -88,7 +88,7 @@
     <p class="label">{label}</p>
   {/if}
   <div class="viewer-wrap">
-    <CreatureViewer frames={frames} />
+    <CreatureViewer frames={frames} taskId={taskId} />
   </div>
   <p class="status">{status}</p>
 </section>

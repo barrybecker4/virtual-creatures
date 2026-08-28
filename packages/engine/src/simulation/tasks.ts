@@ -23,6 +23,8 @@ export interface TaskDefinition {
   environment: 'land' | 'water';
   behaviorSpace: BehaviorSpace;
   score: (state: SimulationState) => TaskScore;
+  /** Optional Rapier world extras (stairs, obstacles). Receives RAPIER.World. */
+  setupWorld?: (world: unknown) => void;
 }
 
 export const walkTask: TaskDefinition = {
@@ -181,6 +183,70 @@ export const reachTask: TaskDefinition = {
 /** Surface height used by the swim world and scorer. */
 export const SWIM_SURFACE_Y = 2.2;
 
+/** Climb staircase geometry — shared by physics world and 3D viewer. */
+export const CLIMB_STEP_RISE = 0.15;
+export const CLIMB_STEP_RUN = 0.4;
+export const CLIMB_STEP_COUNT = 6;
+export const CLIMB_STEP_WIDTH = 1.2;
+export const CLIMB_STAIRS_START_X = 0.5;
+export const CLIMB_SUMMIT_Y = CLIMB_STEP_COUNT * CLIMB_STEP_RISE;
+export const CLIMB_SUMMIT_X =
+  CLIMB_STAIRS_START_X + CLIMB_STEP_COUNT * CLIMB_STEP_RUN + 0.3;
+/** Summit target for reach-style scoring (platform center, slightly above tread). */
+export const CLIMB_TARGET: [number, number, number] = [
+  CLIMB_SUMMIT_X,
+  CLIMB_SUMMIT_Y + 0.1,
+  0,
+];
+export const CLIMB_ELEVATION_GATE_RISE = CLIMB_STEP_RISE;
+export const CLIMB_ELEVATION_GATE_X = CLIMB_STAIRS_START_X + 2 * CLIMB_STEP_RUN;
+/** Summit platform extends this far past the last step. */
+export const CLIMB_PLATFORM_DEPTH = 0.6;
+
+export const climbTask: TaskDefinition = {
+  id: 'climb',
+  description:
+    'Reach the summit platform atop a staircase (elevation gate: height gain + forward progress)',
+  environment: 'land',
+  behaviorSpace: {
+    binsPerDim: 10,
+    axes: [
+      { name: 'Dist. to target', range: [0, 8] },
+      { name: 'Peak height', range: [0, 3] },
+    ],
+  },
+  score: (state) => {
+    const d = Math.hypot(
+      state.comPosition[0] - CLIMB_TARGET[0],
+      state.comPosition[1] - CLIMB_TARGET[1],
+      state.comPosition[2] - CLIMB_TARGET[2],
+    );
+    const reachScore = Math.max(0, 10 - d);
+    const heightGain = state.maxComHeight - state.initialComPosition[1];
+    const gatePassed =
+      heightGain >= CLIMB_ELEVATION_GATE_RISE &&
+      state.comPosition[0] >= CLIMB_ELEVATION_GATE_X;
+    const raw = {
+      distanceToTarget: d,
+      reachScore,
+      heightGain,
+      gatePassed: gatePassed ? 1 : 0,
+      span: state.maxSpan,
+      jointError: state.maxJointError,
+      exploded: state.exploded ? 1 : 0,
+      maxHeight: state.maxComHeight,
+    };
+    if (state.exploded) {
+      return { scalarFitness: 0, behaviorDescriptor: [d, state.maxComHeight], raw };
+    }
+    return {
+      scalarFitness: reachScore * (gatePassed ? 1 : 0),
+      behaviorDescriptor: [d, state.maxComHeight],
+      raw,
+    };
+  },
+};
+
 export const swimTask: TaskDefinition = {
   id: 'swim',
   description: 'Maximize COM horizontal displacement while staying submerged (water world)',
@@ -243,6 +309,7 @@ export const TASKS: Record<string, TaskDefinition> = {
   jump: jumpTask,
   reach: reachTask,
   swim: swimTask,
+  climb: climbTask,
 };
 
 export function getTask(id: string): TaskDefinition {

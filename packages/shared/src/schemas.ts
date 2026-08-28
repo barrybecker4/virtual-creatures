@@ -47,7 +47,7 @@ export type LLMChildRef = z.infer<typeof LLMChildRefSchema>;
 
 export const CreateRunSchema = z.object({
   name: z.string().min(1).max(128),
-  taskId: z.enum(['walk', 'jump', 'reach', 'swim']),
+  taskId: z.enum(['walk', 'jump', 'reach', 'swim', 'climb']),
   encoding: z.enum(['direct-graph', 'cppn']),
   mutation: z.enum(['random', 'llm-guided', 'scheduled']),
   crossover: z.enum(['subtree', 'llm-guided']),
@@ -119,7 +119,7 @@ export const CreateGalleryItemSchema = z.object({
   name: z.string().min(1).max(128),
   fitness: z.number(),
   encoding: z.enum(['direct-graph', 'cppn']),
-  taskId: z.enum(['walk', 'jump', 'reach', 'swim']),
+  taskId: z.enum(['walk', 'jump', 'reach', 'swim', 'climb']),
   genotype: z.object({
     id: z.string(),
     encoding: z.enum(['direct-graph', 'cppn']),
@@ -133,7 +133,7 @@ export const CreateGalleryItemSchema = z.object({
 export type CreateGalleryItemRequest = z.infer<typeof CreateGalleryItemSchema>;
 
 export const UpsertEliteSchema = z.object({
-  taskId: z.enum(['walk', 'jump', 'reach', 'swim']),
+  taskId: z.enum(['walk', 'jump', 'reach', 'swim', 'climb']),
   encoding: z.enum(['direct-graph', 'cppn']),
   fitness: z.number(),
   genotype: z.object({

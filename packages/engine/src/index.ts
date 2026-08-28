@@ -21,9 +21,23 @@ export {
 } from './encodings/directGraph.js';
 export { createSeedCppn, asCppn, evaluateCppn } from './encodings/cppn.js';
 export { decode, decodeDirectGraph, decodeCppn } from './encodings/decode.js';
-export { simulate, evaluateGenotype, initRapier } from './simulation/simulate.js';
-export { walkTask, jumpTask, reachTask, swimTask, getTask, TASKS } from './simulation/tasks.js';
+export { walkTask, jumpTask, reachTask, swimTask, climbTask, getTask, TASKS } from './simulation/tasks.js';
 export type { BehaviorSpace, BehaviorAxis } from './simulation/tasks.js';
+export {
+  SWIM_SURFACE_Y,
+  CLIMB_STEP_RISE,
+  CLIMB_STEP_RUN,
+  CLIMB_STEP_COUNT,
+  CLIMB_STEP_WIDTH,
+  CLIMB_STAIRS_START_X,
+  CLIMB_SUMMIT_Y,
+  CLIMB_SUMMIT_X,
+  CLIMB_TARGET,
+  CLIMB_ELEVATION_GATE_RISE,
+  CLIMB_ELEVATION_GATE_X,
+  CLIMB_PLATFORM_DEPTH,
+} from './simulation/tasks.js';
+export { simulate, evaluateGenotype, initRapier, setupClimbWorld } from './simulation/simulate.js';
 export {
   computeChildAttachFrame,
   defaultEdgeTransform,

@@ -1,5 +1,6 @@
 import type { EvolutionContext, Genotype } from '../types.js';
 import { asDirectGraph, nodeCapForTask } from '../encodings/directGraph.js';
+import { CLIMB_TARGET } from '../simulation/tasks.js';
 
 export function serializeGenotypeForLLM(genotype: Genotype): object {
   if (genotype.encoding !== 'direct-graph') {
@@ -32,8 +33,19 @@ function taskHints(
   generation: number,
   opts?: { parentNearBest?: boolean },
 ): string[] {
-  const landTask = taskId === 'walk' || taskId === 'jump' || taskId === 'reach';
   const early = generation < 20;
+  if (taskId === 'climb') {
+    return [
+      `Climb fitness = reach score toward summit target (${CLIMB_TARGET.join(', ')}) only after an elevation gate (height gain + forward progress on the stairs).`,
+      `Stairs rise along +X; reward multi-limb stepping, segmented legs that reach forward/up, and stable footholds on successive treads.`,
+      `Explore bipeds, multipods, and jointed multi-segment legs. Prefer limbs that can plant on higher steps without tumbling off sideways.`,
+      `Leg attachments should reach toward the ground and slightly forward (+X). You CAN set each child's position/rotation.`,
+      early
+        ? `Early generation: prefer structural edits (add/extend jointed limbs, longer reach) over oscillator fine-tuning.`
+        : `Prefer meaningful structural or control changes; avoid repeating tiny torso resizes.`,
+    ];
+  }
+  const landTask = taskId === 'walk' || taskId === 'jump' || taskId === 'reach';
   if (landTask) {
     return [
       `Fitness on land = horizontal COM travel × gait quality (limb contact rhythm, hinge excursion).`,

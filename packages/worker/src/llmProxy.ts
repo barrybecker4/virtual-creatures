@@ -178,6 +178,14 @@ function systemPromptForTask(taskId: string | undefined): string {
       'At most 16 nodes for swim.'
     );
   }
+  if (taskId === 'climb') {
+    return (
+      base +
+      'Climb: reach a summit target atop a staircase along +X. Fitness is reach-style distance to the summit, ' +
+      'but only after an elevation gate (height gain + forward progress on the stairs). ' +
+      'Prefer multi-limb stepping and segmented legs that plant on successive treads.'
+    );
+  }
   return (
     base +
     'On land tasks, fitness = forward distance × gait quality. Explore diverse morphologies ' +

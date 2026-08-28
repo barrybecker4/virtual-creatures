@@ -123,6 +123,8 @@ function defaultThreshold(taskId: string): number {
       return 0.8;
     case 'reach':
       return 6;
+    case 'climb':
+      return 5;
     default:
       return 2.0;
   }

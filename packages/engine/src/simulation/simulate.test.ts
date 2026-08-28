@@ -90,4 +90,14 @@ describe('rapier simulation', () => {
     expect(result.raw?.meanHingeExcursion ?? 0).toBeGreaterThan(0.35);
     expect(result.raw?.limbCount ?? 0).toBeGreaterThanOrEqual(2);
   }, 30_000);
+
+  it('evaluates the climb task with stairs without exploding', async () => {
+    await initRapier();
+    const g = createSeedDirectGraph(createRng(42));
+    const result = await evaluateGenotype(g, 'climb', { maxSteps: 120 });
+    expect(Number.isFinite(result.scalarFitness)).toBe(true);
+    expect(result.raw?.exploded ?? 1).toBe(0);
+    expect(Number.isFinite(result.raw?.distanceToTarget as number)).toBe(true);
+    expect(result.raw?.distanceToTarget).toBeTypeOf('number');
+  }, 30_000);
 });

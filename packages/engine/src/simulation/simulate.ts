@@ -8,7 +8,21 @@ import {
   worldToLocal,
 } from '../kinematics/bodyKinematics.js';
 import type { FitnessResult, Genotype, Phenotype, SimulationFrame, SimulationState } from '../types.js';
-import { getTask, motorCommand, motorVelocity, SWIM_SURFACE_Y, type TaskDefinition } from './tasks.js';
+import {
+  climbTask,
+  getTask,
+  motorCommand,
+  motorVelocity,
+  SWIM_SURFACE_Y,
+  CLIMB_STEP_RISE,
+  CLIMB_STEP_RUN,
+  CLIMB_STEP_COUNT,
+  CLIMB_STEP_WIDTH,
+  CLIMB_STAIRS_START_X,
+  CLIMB_SUMMIT_Y,
+  CLIMB_PLATFORM_DEPTH,
+  type TaskDefinition,
+} from './tasks.js';
 
 let rapierReady: Promise<void> | null = null;
 
@@ -187,10 +201,44 @@ function approxRadius(h: BodyHandle): number {
   return Math.max(h.dimensions[0], h.dimensions[1], h.dimensions[2]) * 0.5;
 }
 
-/** Ground surface is at y≈0; treat parts whose lowest extent is within eps as contacting. */
+/** Ground surface is at y≈0; treat parts whose lowest extent is within eps as contacting.
+ * Climb stairs use elevated treads — this flat heuristic under-reports contact on upper steps.
+ * Climb scoring does not use gait metrics; revisit with groundHeightAt(x,z) if needed. */
 function nearGround(h: BodyHandle, groundEps = 0.14): boolean {
   return h.body.translation().y - approxRadius(h) < groundEps;
 }
+
+/** Fixed cuboid staircase + summit platform for the climb task. */
+export function setupClimbWorld(world: RAPIER.World): void {
+  const halfW = CLIMB_STEP_WIDTH * 0.5;
+  for (let i = 0; i < CLIMB_STEP_COUNT; i++) {
+    const rise = (i + 1) * CLIMB_STEP_RISE;
+    const halfH = rise * 0.5;
+    const halfRun = CLIMB_STEP_RUN * 0.5;
+    const cx = CLIMB_STAIRS_START_X + i * CLIMB_STEP_RUN + halfRun;
+    const cy = halfH;
+    const body = world.createRigidBody(RAPIER.RigidBodyDesc.fixed().setTranslation(cx, cy, 0));
+    world.createCollider(
+      RAPIER.ColliderDesc.cuboid(halfRun, halfH, halfW).setFriction(0.95).setRestitution(0),
+      body,
+    );
+  }
+  // Summit platform past the last step
+  const stairsEndX = CLIMB_STAIRS_START_X + CLIMB_STEP_COUNT * CLIMB_STEP_RUN;
+  const halfPlat = CLIMB_PLATFORM_DEPTH * 0.5;
+  const platCx = stairsEndX + halfPlat;
+  const platCy = CLIMB_SUMMIT_Y * 0.5;
+  const platform = world.createRigidBody(
+    RAPIER.RigidBodyDesc.fixed().setTranslation(platCx, platCy, 0),
+  );
+  world.createCollider(
+    RAPIER.ColliderDesc.cuboid(halfPlat, platCy, halfW).setFriction(0.95).setRestitution(0),
+    platform,
+  );
+}
+
+// Wire climb geometry onto the task so simulate() can call setupWorld generically.
+climbTask.setupWorld = (world) => setupClimbWorld(world as RAPIER.World);
 
 function rootUpright(root: BodyHandle): number {
   const r = root.body.rotation();
@@ -224,6 +272,7 @@ export async function simulate(opts: SimulateOptions): Promise<FitnessResult> {
     RAPIER.ColliderDesc.cuboid(40, 0.05, 40).setFriction(water ? 0.2 : 0.95).setRestitution(0),
     ground,
   );
+  opts.task.setupWorld?.(world);
 
   const handles: BodyHandle[] = [];
   const byPartId = new Map<string, BodyHandle>();

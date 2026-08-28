@@ -67,6 +67,7 @@ function fitnessProtectThreshold(taskId: string | undefined): number {
     case 'jump':
       return 0.4;
     case 'reach':
+    case 'climb':
       return 3;
     default:
       return 1.5; // walk — only strong walkers lock against amputation
