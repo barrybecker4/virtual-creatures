@@ -43,6 +43,7 @@ export {
   LLMGuidedCrossover,
   ScheduledMutation,
   plateauMacroProbability,
+  fitnessPlateaued,
   buildMutationPrompt,
   applyLLMEdit,
   normalizeAndApplyEdit,

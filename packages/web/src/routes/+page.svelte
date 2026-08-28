@@ -282,6 +282,7 @@
             generation: msg.generation,
             bestFitness: msg.bestFitness,
             meanFitness: msg.meanFitness,
+            bestOffspringFitness: msg.bestOffspringFitness,
             population: msg.population.map((p) => ({
               id: p.genotype.id,
               fitness: p.fitness.scalarFitness,

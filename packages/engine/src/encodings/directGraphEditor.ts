@@ -538,6 +538,12 @@ export class DirectGraphEditor {
       throw new Error('LLM edit rootId missing from nodes');
     }
 
+    const nodeCount = Object.keys(nodes).length;
+    const cap = nodeCapForTask(taskId);
+    if (nodeCount > cap) {
+      throw new Error(`LLM edit has ${nodeCount} nodes; ${taskId ?? 'task'} cap is ${cap}`);
+    }
+
     return { rootId, nodes };
   }
 }

@@ -48,6 +48,16 @@ describe('rapier simulation', () => {
     expect(result.raw?.height ?? 0).toBeGreaterThan(0.2);
   }, 30_000);
 
+  it('reports paddle quality metrics used by the swim scorer', async () => {
+    await initRapier();
+    const g = createSeedSwimmer(createRng(5));
+    const result = await evaluateGenotype(g, 'swim', { maxSteps: 180 });
+    expect(result.raw?.meanHingeExcursion).toBeTypeOf('number');
+    expect(result.raw?.paddleFactor).toBeTypeOf('number');
+    expect((result.raw?.paddleFactor ?? 0) as number).toBeGreaterThan(0.4);
+    expect((result.raw?.paddleFactor ?? 0) as number).toBeLessThanOrEqual(1);
+  }, 30_000);
+
   it('keeps the seed walker intact (no explode)', async () => {
     await initRapier();
     const g = createSeedDirectGraph(createRng(42));

@@ -28,6 +28,8 @@ export interface GenerationSnapshot {
   generation: number;
   bestFitness: number;
   meanFitness: number;
+  /** Best among non-elite-preserved individuals this generation. */
+  bestOffspringFitness?: number;
   population: Array<{
     id: string;
     fitness: number;

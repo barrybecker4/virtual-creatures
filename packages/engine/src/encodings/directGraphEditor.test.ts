@@ -120,6 +120,55 @@ describe('DirectGraphEditor', () => {
     expect(edge!.transform.position).toEqual(savedPos);
   });
 
+  it('rebuildFromLLM rejects swim edits over the 16-node cap', () => {
+    const base = minimalGraph();
+    const parsed = Array.from({ length: 17 }, (_, i) => ({
+      id: i === 0 ? 'root' : `n${i}`,
+      shape: 'box' as const,
+      dimensions: [0.1, 0.1, 0.1] as [number, number, number],
+      joint: { type: 'hinge' as const, limits: [-1, 1] as [number, number], axis: [0, 0, 1] as [number, number, number] },
+      children: i === 0 ? Array.from({ length: 16 }, (_, j) => `n${j + 1}`) : [],
+      neurons: [],
+    }));
+    expect(() => DirectGraphEditor.rebuildFromLLM(base, parsed, 'root', 'swim')).toThrow(
+      /cap is 16/,
+    );
+  });
+
+  it('rebuildFromLLM assigns distinct swim attach slots when LLM omits positions', () => {
+    const base = minimalGraph();
+    const parsed = [
+      {
+        id: 'root',
+        shape: 'box' as const,
+        dimensions: [0.4, 0.2, 0.3] as [number, number, number],
+        joint: { type: 'fixed' as const, limits: [-1, 1] as [number, number] },
+        children: ['a', 'b'],
+        neurons: [],
+      },
+      {
+        id: 'a',
+        shape: 'box' as const,
+        dimensions: [0.2, 0.05, 0.15] as [number, number, number],
+        joint: { type: 'hinge' as const, limits: [-1, 1] as [number, number], axis: [1, 0, 0] as [number, number, number] },
+        children: [],
+        neurons: [],
+      },
+      {
+        id: 'b',
+        shape: 'box' as const,
+        dimensions: [0.2, 0.05, 0.15] as [number, number, number],
+        joint: { type: 'hinge' as const, limits: [-1, 1] as [number, number], axis: [1, 0, 0] as [number, number, number] },
+        children: [],
+        neurons: [],
+      },
+    ];
+    const rebuilt = DirectGraphEditor.rebuildFromLLM(base, parsed, 'root', 'swim');
+    const edges = rebuilt.nodes.root!.children;
+    expect(edges).toHaveLength(2);
+    expect(edges[0]!.transform.position).not.toEqual(edges[1]!.transform.position);
+  });
+
   it('extendLimb and addTwoSegmentLeg increase node count', () => {
     const data = minimalGraph();
     const ed = editor(data);

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { SimulationState } from '../types.js';
-import { walkTask } from './tasks.js';
+import { swimTask, walkTask } from './tasks.js';
 
 function baseState(overrides: Partial<SimulationState> = {}): SimulationState {
   return {
@@ -132,5 +132,33 @@ describe('walkTask scoring', () => {
   it('uses Distance × Limb count behavior axes', () => {
     expect(walkTask.behaviorSpace.axes[0].name).toBe('Distance');
     expect(walkTask.behaviorSpace.axes[1].name).toBe('Limb count');
+  });
+});
+
+describe('swimTask scoring', () => {
+  it('rewards paddle articulation at equal distance', () => {
+    const paddling = swimTask.score(
+      baseState({
+        comPosition: [8, 1.0, 0],
+        comPathLength: 8.5,
+        step: 600,
+        meanHingeExcursion: 1.5,
+      }),
+    );
+    const rigid = swimTask.score(
+      baseState({
+        comPosition: [8, 1.0, 0],
+        comPathLength: 8.5,
+        step: 600,
+        meanHingeExcursion: 0.05,
+      }),
+    );
+    expect(paddling.raw?.paddleFactor).toBeGreaterThan(rigid.raw?.paddleFactor ?? 0);
+    expect(paddling.scalarFitness).toBeGreaterThan(rigid.scalarFitness);
+  });
+
+  it('returns zero when exploded', () => {
+    const scored = swimTask.score(baseState({ exploded: true, comPosition: [20, 1, 0] }));
+    expect(scored.scalarFitness).toBe(0);
   });
 });

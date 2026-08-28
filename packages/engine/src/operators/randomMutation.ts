@@ -63,7 +63,7 @@ function lineageFitnessHint(genotype: Genotype, ctx: EvolutionContext): number {
 function fitnessProtectThreshold(taskId: string | undefined): number {
   switch (taskId) {
     case 'swim':
-      return 4;
+      return 12;
     case 'jump':
       return 0.4;
     case 'reach':
@@ -93,16 +93,17 @@ function buildOpWeights(opts: {
   const weighted: Array<{ op: number; weight: number }> = [];
 
   if (structurePhase) {
-    weighted.push({ op: MUTATION_OPS.resize, weight: walkBias ? 0.1 : 0.15 });
-    if (opts.hasAttached) weighted.push({ op: MUTATION_OPS.joint, weight: walkBias ? 0.12 : 0.16 });
-    if (opts.hasNeurons) weighted.push({ op: MUTATION_OPS.neuron, weight: walkBias ? 0.12 : 0.16 });
-    if (opts.canAdd) weighted.push({ op: MUTATION_OPS.addLimb, weight: walkBias ? 0.16 : 0.14 });
+    // Swim: favor add/mirror/extend fins over resize/neuron during structure phase
+    weighted.push({ op: MUTATION_OPS.resize, weight: walkBias ? 0.1 : 0.08 });
+    if (opts.hasAttached) weighted.push({ op: MUTATION_OPS.joint, weight: walkBias ? 0.12 : 0.14 });
+    if (opts.hasNeurons) weighted.push({ op: MUTATION_OPS.neuron, weight: walkBias ? 0.12 : 0.1 });
+    if (opts.canAdd) weighted.push({ op: MUTATION_OPS.addLimb, weight: walkBias ? 0.16 : 0.2 });
     if (opts.canAddTwo)
       weighted.push({ op: MUTATION_OPS.addTwoSegmentLeg, weight: walkBias ? 0.14 : 0.1 });
-    if (opts.canExtend) weighted.push({ op: MUTATION_OPS.extendLimb, weight: walkBias ? 0.14 : 0.1 });
+    if (opts.canExtend) weighted.push({ op: MUTATION_OPS.extendLimb, weight: walkBias ? 0.14 : 0.16 });
     if (opts.canAddChain)
       weighted.push({ op: MUTATION_OPS.addSegmentChain, weight: walkBias ? 0.1 : 0.08 });
-    if (opts.canMirror) weighted.push({ op: MUTATION_OPS.mirrorLimb, weight: walkBias ? 0.1 : 0.08 });
+    if (opts.canMirror) weighted.push({ op: MUTATION_OPS.mirrorLimb, weight: walkBias ? 0.1 : 0.14 });
     if (opts.canRemove && !protectMorphology)
       weighted.push({ op: MUTATION_OPS.removeSubtree, weight: walkBias ? 0.08 : 0.12 });
   } else {

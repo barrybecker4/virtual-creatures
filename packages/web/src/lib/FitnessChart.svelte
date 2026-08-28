@@ -1,6 +1,10 @@
 <script lang="ts">
-  export let history: Array<{ generation: number; bestFitness: number; meanFitness: number }> =
-    [];
+  export let history: Array<{
+    generation: number;
+    bestFitness: number;
+    meanFitness: number;
+    bestOffspringFitness?: number;
+  }> = [];
 
   const W = 420;
   const H = 140;
@@ -16,10 +20,15 @@
     });
   })();
 
+  $: offspringSeries = history.map((h) =>
+    h.bestOffspringFitness != null ? h.bestOffspringFitness : h.bestFitness,
+  );
+
   $: maxY = Math.max(
     0.001,
     ...history.map((h) => Math.max(h.bestFitness, h.meanFitness)),
     ...bestSoFar,
+    ...offspringSeries,
   );
   $: minGen = history[0]?.generation ?? 0;
   $: maxGen = history[history.length - 1]?.generation ?? 0;
@@ -37,6 +46,9 @@
     .map((p, i) => `${i === 0 ? 'M' : 'L'}${xAt(i).toFixed(1)},${yAt(p.bestFitness).toFixed(1)}`)
     .join(' ');
   $: bestSoFarPath = bestSoFar
+    .map((v, i) => `${i === 0 ? 'M' : 'L'}${xAt(i).toFixed(1)},${yAt(v).toFixed(1)}`)
+    .join(' ');
+  $: offspringPath = offspringSeries
     .map((v, i) => `${i === 0 ? 'M' : 'L'}${xAt(i).toFixed(1)},${yAt(v).toFixed(1)}`)
     .join(' ');
   $: meanPath = history
@@ -73,7 +85,7 @@
     viewBox="0 0 {W} {H}"
     class="chart"
     role="img"
-    aria-label="Best, best-so-far, and mean population fitness by generation"
+    aria-label="Best, best-so-far, best new offspring, and mean population fitness by generation"
   >
     <!-- axes -->
     <line
@@ -137,8 +149,10 @@
         stroke-dasharray="3 2"
       />
       <text x="70" y="3" class="legend">Best so far</text>
-      <line x1="148" y1="0" x2="162" y2="0" stroke="rgba(138,163,148,0.85)" stroke-width="1.5" />
-      <text x="166" y="3" class="legend">Mean</text>
+      <line x1="148" y1="0" x2="162" y2="0" stroke="#6eb5ff" stroke-width="1.6" />
+      <text x="166" y="3" class="legend">Best new</text>
+      <line x1="230" y1="0" x2="244" y2="0" stroke="rgba(138,163,148,0.85)" stroke-width="1.5" />
+      <text x="248" y="3" class="legend">Mean</text>
     </g>
 
     {#if history.length}
@@ -150,6 +164,7 @@
         stroke-width="1.6"
         stroke-dasharray="3 2"
       />
+      <path d={offspringPath} fill="none" stroke="#6eb5ff" stroke-width="1.6" />
       <path d={bestPath} fill="none" stroke="#3dcf8e" stroke-width="2.2" />
     {:else}
       <text x={pad.left + 8} y={pad.top + plotH / 2} class="empty">No generations yet</text>

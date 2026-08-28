@@ -9,6 +9,7 @@ import type {
 } from '../types.js';
 import type { BehaviorSpace, BehaviorAxis } from '../simulation/tasks.js';
 import { createImmigrantSeed } from '../encodings/directGraph.js';
+import { fitnessPlateaued } from '../llm/strategies.js';
 import { uuid } from '../util/rng.js';
 
 export interface ArchiveCellSnapshot {
@@ -36,12 +37,24 @@ const DEFAULT_SPACE: BehaviorSpace = {
 
 /** Carry an elite forward unchanged (new id only) so best fitness cannot regress. */
 function preserveElite(genotype: Genotype, ctx: EvolutionContext): Genotype {
+  const meta = stripEliteMetadata(genotype.metadata);
+  const prevPeak =
+    typeof meta.lineagePeakFitness === 'number'
+      ? meta.lineagePeakFitness
+      : typeof meta.lineageBest === 'number'
+        ? meta.lineageBest
+        : 0;
   return {
     ...structuredClone(genotype),
     id: uuid(ctx.rng),
     generation: ctx.generation + 1,
     parentIds: [genotype.id],
-    metadata: { ...stripEliteMetadata(genotype.metadata), elitePreserved: true },
+    metadata: {
+      ...meta,
+      elitePreserved: true,
+      lineageBest: prevPeak,
+      lineagePeakFitness: prevPeak,
+    },
   };
 }
 
@@ -72,21 +85,25 @@ export class SimpleGenerationalGA implements EvolutionAlgorithm {
     const sorted = [...population].sort(
       (a, b) => b.fitness.scalarFitness - a.fitness.scalarFitness,
     );
+    // Swim: keep a single elite so one slot stays open for a mutated near-champion
+    const eliteCount =
+      ctx.taskId === 'swim' ? Math.min(1, this.eliteCount) : this.eliteCount;
     // Guarantee ≥1 immigrant when population has room beyond elites
     const immigrantCount = Math.min(
-      Math.max(0, n - this.eliteCount),
-      Math.max(n > this.eliteCount ? 1 : 0, Math.floor(n * this.immigrantFraction)),
+      Math.max(0, n - eliteCount),
+      Math.max(n > eliteCount ? 1 : 0, Math.floor(n * this.immigrantFraction)),
     );
     const next: Genotype[] = [];
 
     // True elitism: copy top individuals verbatim so peak fitness is preserved
-    const eliteSlots = Math.min(this.eliteCount, Math.max(0, n - immigrantCount));
+    const eliteSlots = Math.min(eliteCount, Math.max(0, n - immigrantCount));
     for (let i = 0; i < eliteSlots; i++) {
       next.push(preserveElite(sorted[i]!.genotype, ctx));
     }
 
     const parents = ops.selection.select(population, n * 2, ctx);
     const offspringTarget = n - immigrantCount;
+    const doubleMutate = ctx.taskId === 'swim' && fitnessPlateaued(ctx, 3);
 
     while (next.length < offspringTarget) {
       const p1 = parents[Math.floor(ctx.rng() * parents.length)]!;
@@ -109,6 +126,9 @@ export class SimpleGenerationalGA implements EvolutionAlgorithm {
       const lineageBest = Math.max(
         parentFitness,
         typeof child.metadata?.lineageBest === 'number' ? child.metadata.lineageBest : 0,
+        typeof child.metadata?.lineagePeakFitness === 'number'
+          ? child.metadata.lineagePeakFitness
+          : 0,
       );
       child = {
         ...child,
@@ -116,9 +136,13 @@ export class SimpleGenerationalGA implements EvolutionAlgorithm {
           ...child.metadata,
           parentFitness,
           lineageBest,
+          lineagePeakFitness: lineageBest,
         },
       };
       child = await ops.mutation.mutate(child, ctx);
+      if (doubleMutate) {
+        child = await ops.mutation.mutate(child, ctx);
+      }
       next.push(child);
     }
 

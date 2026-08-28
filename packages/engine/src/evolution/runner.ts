@@ -313,6 +313,18 @@ export async function runEvolution(config: RunConfig): Promise<{
       recordBestReplay:
         !!config.recordBestReplay && (config.interactive || gen === config.generations - 1),
     });
+    // Refresh lineageBest / lineagePeakFitness after scoring so LLM prompts stay current
+    for (const p of population) {
+      const fit = p.fitness.scalarFitness;
+      const prev =
+        typeof p.genotype.metadata?.lineageBest === 'number' ? p.genotype.metadata.lineageBest : 0;
+      const peak = Math.max(fit, prev);
+      p.genotype.metadata = {
+        ...p.genotype.metadata,
+        lineageBest: peak,
+        lineagePeakFitness: peak,
+      };
+    }
     history.push(population.map((p) => stripReplay(p.fitness)));
 
     const best = population.reduce((a, b) =>

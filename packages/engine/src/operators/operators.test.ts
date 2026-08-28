@@ -296,4 +296,38 @@ describe('plateauMacroProbability', () => {
     expect(plateauMacroProbability(flat)).toBeGreaterThan(plateauMacroProbability(rising));
     expect(plateauMacroProbability(flat)).toBeGreaterThanOrEqual(0.4);
   });
+
+  it('uses a higher plateau macro rate for swim', () => {
+    const history = Array.from({ length: 6 }, () => [{ genotypeId: 'a', scalarFitness: 15.8 }]);
+    const walkFlat: EvolutionContext = { ...ctx(), populationHistory: history };
+    const swimFlat: EvolutionContext = {
+      ...ctx(),
+      taskId: 'swim',
+      taskDescription: 'swim',
+      populationHistory: history,
+    };
+    expect(plateauMacroProbability(swimFlat)).toBeGreaterThanOrEqual(0.75);
+    expect(plateauMacroProbability(swimFlat)).toBeGreaterThan(plateauMacroProbability(walkFlat));
+  });
+});
+
+describe('swim generational elitism', () => {
+  it('preserves a single elite on swim so near-champions can contest a slot', async () => {
+    const pop: ScoredGenotype[] = Array.from({ length: 8 }, (_, i) => {
+      const g = createSeedSwimmer(createRng(30 + i));
+      return { genotype: g, fitness: { genotypeId: g.id, scalarFitness: 10 - i } };
+    });
+    const ga = new SimpleGenerationalGA(0.5, 2, 0);
+    const next = await ga.runGeneration(
+      pop,
+      {
+        mutation: new RandomMutation(),
+        crossover: new SubtreeCrossover(),
+        selection: new TournamentSelection(2),
+      },
+      { ...ctx(9), taskId: 'swim', taskDescription: 'swim' },
+    );
+    const preserved = next.filter((g) => g.metadata?.elitePreserved === true);
+    expect(preserved.length).toBe(1);
+  });
 });

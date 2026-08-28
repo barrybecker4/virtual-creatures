@@ -1,5 +1,5 @@
 import type { EvolutionContext, Genotype } from '../types.js';
-import { asDirectGraph } from '../encodings/directGraph.js';
+import { asDirectGraph, nodeCapForTask } from '../encodings/directGraph.js';
 
 export function serializeGenotypeForLLM(genotype: Genotype): object {
   if (genotype.encoding !== 'direct-graph') {
@@ -27,7 +27,11 @@ export function serializeGenotypeForLLM(genotype: Genotype): object {
   };
 }
 
-function taskHints(taskId: string | undefined, generation: number): string[] {
+function taskHints(
+  taskId: string | undefined,
+  generation: number,
+  opts?: { parentNearBest?: boolean },
+): string[] {
   const landTask = taskId === 'walk' || taskId === 'jump' || taskId === 'reach';
   const early = generation < 20;
   if (landTask) {
@@ -43,10 +47,22 @@ function taskHints(taskId: string | undefined, generation: number): string[] {
     ];
   }
   if (taskId === 'swim') {
-    return [
-      `Swim fitness favors forward travel and smooth paddling/flapping.`,
-      `Prefer fin/paddle placement and oscillator phases over resizing the core.`,
+    const earlySwim = generation < 10;
+    const hints = [
+      `Swim fitness = forward COM travel × paddle quality (hinge articulation + forward velocity), while staying submerged.`,
+      `Thrust comes from oscillating thin paddles: large face area that slaps water, then slips edge-on. Hinge axes matter as much as phase.`,
+      `Useful morphologies: posterior vertical tail, paired lateral fins, dorsal/ventral paddles, multi-segment flappers.`,
+      `Always set child position when adding/moving fins (lateral ±Z, posterior −X, dorsal +Y) — do not stack limbs at one attach point.`,
+      earlySwim
+        ? `Early generation: prefer structural edits (add/mirror/extend fins, joint axes, attach positions) over oscillator fine-tuning.`
+        : `Prefer meaningful structural or joint-axis changes; avoid repeating tiny core resizes.`,
     ];
+    if (opts?.parentNearBest) {
+      hints.push(
+        `Parent is near population best — do NOT propose phase/frequency-only edits. Change morphology (add/remove/move a fin) or joint axes.`,
+      );
+    }
+    return hints;
   }
   return [];
 }
@@ -74,8 +90,11 @@ export function buildMutationPrompt(genotype: Genotype, ctx: EvolutionContext): 
     typeof genotype.metadata?.lineageBest === 'number' ? genotype.metadata.lineageBest : 0,
     0,
   );
+  const maxParent = parentFitness.length > 0 ? Math.max(...parentFitness) : 0;
+  const parentNearBest = bestRecent > 0 && maxParent >= bestRecent * 0.9;
 
-  const hints = taskHints(ctx.taskId, ctx.generation);
+  const hints = taskHints(ctx.taskId, ctx.generation, { parentNearBest });
+  const nodeCap = nodeCapForTask(ctx.taskId);
 
   const trailLabel =
     ownTrail.length > 0
@@ -85,12 +104,13 @@ export function buildMutationPrompt(genotype: Genotype, ctx: EvolutionContext): 
         : 'new individual';
 
   return [
+    `Task id: ${ctx.taskId ?? 'unknown'}`,
     `Task: ${ctx.taskDescription}`,
     `Generation: ${ctx.generation}`,
     `Parent fitness: ${parentFitness.length ? parentFitness.map((f) => f.toFixed(3)).join(', ') : 'unknown (new clone)'}`,
     `Population best this generation: ${bestRecent.toFixed(3)}`,
     ...hints,
-    `Propose ONE edit: structural change and/or neuron tuning (frequency, phase, amplitude, dutyCycle). At most 28 nodes.`,
+    `Propose ONE edit: structural change and/or neuron tuning (frequency, phase, amplitude, dutyCycle). At most ${nodeCap} nodes.`,
     `Creature fitness trajectory: ${trailLabel}`,
     `High-fitness peers (ids + fitness): ${peers.map((p) => `${p.genotypeId.slice(0, 8)}=${p.scalarFitness.toFixed(3)}`).join(', ') || 'n/a'}`,
     `Current genotype JSON:`,
@@ -104,10 +124,12 @@ export function buildMutationPrompt(genotype: Genotype, ctx: EvolutionContext): 
 }
 
 export function buildCrossoverPrompt(a: Genotype, b: Genotype, ctx: EvolutionContext): string {
+  const nodeCap = nodeCapForTask(ctx.taskId);
   return [
+    `Task id: ${ctx.taskId ?? 'unknown'}`,
     `Task: ${ctx.taskDescription}`,
     `Generation: ${ctx.generation}`,
-    `Combine parents into one sensible body plan (semantic crossover). Explore morphology diversity when useful.`,
+    `Combine parents into one sensible body plan (semantic crossover). Explore morphology diversity when useful. At most ${nodeCap} nodes.`,
     `Parent A:`,
     JSON.stringify(serializeGenotypeForLLM(a)),
     `Parent B:`,

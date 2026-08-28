@@ -11,5 +11,6 @@ export {
   LLMGuidedMutation,
   MockEvolutionLLMClient,
   plateauMacroProbability,
+  fitnessPlateaued,
   ScheduledMutation,
 } from './strategies.js';

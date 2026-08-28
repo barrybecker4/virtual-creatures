@@ -138,7 +138,19 @@ export function defaultEdgeTransform(
   taskId?: string,
 ): { position: Vec3; rotation: Quat } {
   if (taskId === 'swim') {
-    return { position: [0.05, 0, 0.14], rotation: [0, 0, 0, 1] };
+    // Lateral fins, posterior tail, dorsal/ventral paddles — cycle so stacked
+    // LLM limbs without explicit positions do not all attach at one point.
+    const swimSlots: Vec3[] = [
+      [0.05, 0, 0.16],
+      [0.05, 0, -0.16],
+      [-0.38, 0, 0],
+      [0.05, 0.12, 0],
+      [0.05, -0.1, 0],
+      [-0.2, 0, 0.12],
+      [-0.2, 0, -0.12],
+      [0.15, 0, 0.1],
+    ];
+    return { position: swimSlots[childIndex % swimSlots.length]!, rotation: [0, 0, 0, 1] };
   }
   const slots: Vec3[] = [
     [-0.18, -0.35, 0.12],

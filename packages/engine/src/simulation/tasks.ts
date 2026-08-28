@@ -201,6 +201,11 @@ export const swimTask: TaskDefinition = {
     const dryPenalty = y > SWIM_SURFACE_Y ? (y - SWIM_SURFACE_Y) * 2 : 0;
     const sinkPenalty = y < 0.2 ? 2 : 0;
     const efficiency = horizontal / (state.comPathLength + 0.35);
+    // Paddle quality: articulated hinges + forward progress (analogous to walk gaitFactor)
+    const artic = Math.min(1, state.meanHingeExcursion / 1.4);
+    const forwardVel = horizontal / Math.max(1, state.step * (1 / 60) + 0.5);
+    const thrust = Math.min(1, forwardVel / 2.5);
+    const paddleFactor = 0.55 + 0.45 * (0.55 * artic + 0.45 * thrust);
     const raw = {
       distance: horizontal,
       comDistance: horizontal,
@@ -210,13 +215,20 @@ export const swimTask: TaskDefinition = {
       span: state.maxSpan,
       jointError: state.maxJointError,
       exploded: state.exploded ? 1 : 0,
+      meanHingeExcursion: state.meanHingeExcursion,
+      paddleFactor,
     };
     if (state.exploded) {
       return { scalarFitness: 0, behaviorDescriptor: [0, y], raw };
     }
     const fitness = Math.max(
       0,
-      horizontal * (0.55 + 0.45 * Math.min(1, efficiency)) - depthErr * 0.2 - dryPenalty - sinkPenalty,
+      horizontal *
+        (0.55 + 0.45 * Math.min(1, efficiency)) *
+        paddleFactor -
+        depthErr * 0.2 -
+        dryPenalty -
+        sinkPenalty,
     );
     return {
       scalarFitness: fitness,

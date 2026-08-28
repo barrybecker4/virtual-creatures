@@ -26,6 +26,8 @@ export type WorkerOut =
       generation: number;
       bestFitness: number;
       meanFitness: number;
+      /** Best fitness among non-elite-preserved individuals (visible progress under elitism). */
+      bestOffspringFitness: number;
       population: ScoredGenotype[];
       reasoning: Array<{ genotypeId: string; reasoning: string }>;
       archive?: ArchiveSnapshot;
@@ -106,11 +108,17 @@ self.onmessage = async (ev: MessageEvent<WorkerIn>) => {
         }));
 
         const last = generation >= (msg.config.generations ?? 1) - 1;
+        const offspring = population.filter((p) => !p.genotype.metadata?.elitePreserved);
+        const bestOffspringFitness =
+          offspring.length > 0
+            ? Math.max(...offspring.map((p) => p.fitness.scalarFitness))
+            : best.fitness.scalarFitness;
         post({
           type: 'generation',
           generation,
           bestFitness: best.fitness.scalarFitness,
           meanFitness: mean,
+          bestOffspringFitness,
           population: slim,
           reasoning,
           archive,
