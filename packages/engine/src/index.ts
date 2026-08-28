@@ -16,6 +16,8 @@ export {
   createSwimSeed,
   createImmigrantSeed,
   asDirectGraph,
+  DirectGraphEditor,
+  nodeCapForTask,
 } from './encodings/directGraph.js';
 export { createSeedCppn, asCppn, evaluateCppn } from './encodings/cppn.js';
 export { decode, decodeDirectGraph, decodeCppn } from './encodings/decode.js';

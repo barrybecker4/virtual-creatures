@@ -6,6 +6,13 @@ export {
 } from './directGraphOps.js';
 
 export {
+  DirectGraphEditor,
+  defaultEdgeTransform,
+  nodeCapForTask,
+  type DirectGraphEditorContext,
+} from './directGraphEditor.js';
+
+export {
   createSeedDirectGraph,
   createImmigrantSeed,
   createSeedSwimmer,

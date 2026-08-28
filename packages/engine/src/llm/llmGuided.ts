@@ -1,68 +1,16 @@
-import { LLMGenotypeSchema, type LLMChildRef, type LLMGenotypeEdit } from '@vc/shared';
+import { LLMGenotypeSchema, type LLMGenotypeEdit } from '@vc/shared';
 import {
   asDirectGraph,
   cloneDirectGraphData,
+  DirectGraphEditor,
 } from '../encodings/directGraph.js';
 import type {
-  BodyNode,
   CrossoverStrategy,
   EvolutionContext,
   Genotype,
   MutationStrategy,
 } from '../types.js';
 import { uuid } from '../util/rng.js';
-
-type ChildEdge = BodyNode['children'][number];
-
-function buildEdgeTransformMap(nodes: Record<string, BodyNode>): Map<string, ChildEdge> {
-  const map = new Map<string, ChildEdge>();
-  for (const n of Object.values(nodes)) {
-    for (const edge of n.children) {
-      map.set(`${n.id}:${edge.childNodeId}`, edge);
-    }
-  }
-  return map;
-}
-
-/** Default limb attachment for new edges when the LLM adds topology. */
-function defaultEdgeTransform(
-  childIndex: number,
-  taskId?: string,
-): { position: [number, number, number]; rotation: [number, number, number, number] } {
-  if (taskId === 'swim') {
-    return { position: [0.05, 0, 0.14], rotation: [0, 0, 0, 1] };
-  }
-  const slots: [number, number, number][] = [
-    // Downward legs (corners + sides)
-    [-0.18, -0.35, 0.12],
-    [0.18, -0.35, 0.12],
-    [-0.18, -0.35, -0.12],
-    [0.18, -0.35, -0.12],
-    [0, -0.35, 0.18],
-    [-0.18, -0.35, 0],
-    // Anterior / lateral — snakes & crawlers
-    [-0.28, 0, 0],
-    [0.12, -0.02, 0.22],
-    [0.12, -0.02, -0.22],
-    [-0.12, 0, 0.2],
-  ];
-  return { position: slots[childIndex % slots.length]!, rotation: [0, 0, 0, 1] };
-}
-
-function childIdOf(ref: LLMChildRef): string {
-  return typeof ref === 'string' ? ref : ref.id;
-}
-
-function transformFromChildRef(
-  ref: LLMChildRef,
-): { position: [number, number, number]; rotation: [number, number, number, number] } | undefined {
-  if (typeof ref === 'string') return undefined;
-  if (!ref.position) return undefined;
-  return {
-    position: ref.position,
-    rotation: ref.rotation ?? [0, 0, 0, 1],
-  };
-}
 
 export interface EvolutionLLMClient {
   requestGenotypeEdit(prompt: string, schema: typeof LLMGenotypeSchema): Promise<LLMGenotypeEdit>;
@@ -188,67 +136,12 @@ export function applyLLMEdit(
 
   const parsed = LLMGenotypeSchema.parse(edit);
   const base = cloneDirectGraphData(asDirectGraph(parent));
-  const edgeMap = buildEdgeTransformMap(base.nodes);
-  const nodes: Record<string, BodyNode> = {};
-
-  for (const n of parsed.nodes) {
-    const existing = base.nodes[n.id];
-    nodes[n.id] = {
-      id: n.id,
-      shape: n.shape,
-      dimensions: n.dimensions,
-      joint: {
-        type: n.joint.type,
-        limits: n.joint.limits,
-        axis: n.joint.axis ?? existing?.joint.axis ?? [0, 0, 1],
-      },
-      children: [],
-      neurons:
-        n.neurons?.map((x) => ({
-          kind: x.kind,
-          frequency: x.frequency,
-          phase: x.phase,
-          amplitude: x.amplitude,
-          weight: x.weight,
-          dutyCycle: 'dutyCycle' in x ? (x as { dutyCycle?: number }).dutyCycle : undefined,
-        })) ??
-        existing?.neurons ?? [
-          { kind: 'oscillator', frequency: 1, phase: 0, amplitude: 0.5, dutyCycle: 0.55 },
-          { kind: 'motor', weight: 0.7 },
-        ],
-    };
-  }
-
-  // Rebuild edges: prefer LLM transforms, then parent edge, then defaults
-  for (const n of parsed.nodes) {
-    const node = nodes[n.id]!;
-    let newChildIndex = 0;
-    for (const ref of n.children) {
-      const childId = childIdOf(ref);
-      if (!nodes[childId]) continue;
-      const key = `${n.id}:${childId}`;
-      const fromLlm = transformFromChildRef(ref);
-      const prev = edgeMap.get(key);
-      const transform = fromLlm ?? prev?.transform ?? defaultEdgeTransform(newChildIndex++, ctx.taskId);
-      node.children.push({
-        childNodeId: childId,
-        transform: {
-          position: [...transform.position] as [number, number, number],
-          rotation: [...transform.rotation] as [number, number, number, number],
-        },
-        reflection: prev?.reflection,
-      });
-    }
-  }
-
-  if (!nodes[parsed.rootId]) {
-    throw new Error('LLM edit rootId missing from nodes');
-  }
+  const data = DirectGraphEditor.rebuildFromLLM(base, parsed.nodes, parsed.rootId, ctx.taskId);
 
   return {
     id: uuid(ctx.rng),
     encoding: 'direct-graph',
-    data: { rootId: parsed.rootId, nodes },
+    data,
     parentIds: [parent.id],
     generation: ctx.generation + 1,
     metadata: {
