@@ -94,7 +94,7 @@ export function buildMutationPrompt(genotype: Genotype, ctx: EvolutionContext): 
     `Creature fitness trajectory: ${trailLabel}`,
     `High-fitness peers (ids + fitness): ${peers.map((p) => `${p.genotypeId.slice(0, 8)}=${p.scalarFitness.toFixed(3)}`).join(', ') || 'n/a'}`,
     `Current genotype JSON:`,
-    JSON.stringify(serializeGenotypeForLLM(genotype), null, 2),
+    JSON.stringify(serializeGenotypeForLLM(genotype)),
     `Respond via propose_genotype_edit with:`,
     `- nodes[]: the COMPLETE edited body plan — copy every unchanged node from the input and apply your edits (not a delta).`,
     `- children[] entries: { id, position?, rotation? } (or bare id strings). Include position when moving/adding limbs.`,
@@ -109,9 +109,9 @@ export function buildCrossoverPrompt(a: Genotype, b: Genotype, ctx: EvolutionCon
     `Generation: ${ctx.generation}`,
     `Combine parents into one sensible body plan (semantic crossover). Explore morphology diversity when useful.`,
     `Parent A:`,
-    JSON.stringify(serializeGenotypeForLLM(a), null, 2),
+    JSON.stringify(serializeGenotypeForLLM(a)),
     `Parent B:`,
-    JSON.stringify(serializeGenotypeForLLM(b), null, 2),
+    JSON.stringify(serializeGenotypeForLLM(b)),
     `Respond via propose_genotype_edit with nodes[] (complete merged body plan), rootId, and brief reasoning.`,
   ].join('\n\n');
 }

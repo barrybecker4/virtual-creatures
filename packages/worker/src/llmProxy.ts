@@ -154,20 +154,8 @@ export function extractGenotypeEdit(content: AnthropicBlock[]): {
   return { source: 'text', rawText: combined, parseError: 'No JSON in LLM response' };
 }
 
-const RETRY_HINT =
-  '\n\nIMPORTANT: Your previous response was missing the required `nodes` array. ' +
-  'You MUST call propose_genotype_edit with a complete `nodes` array containing EVERY body node ' +
-  '(all unchanged nodes copied from the input plus your edits). Keep `reasoning` under 80 words.';
-
-function nodesMissingFromRaw(raw: string | undefined): boolean {
-  if (!raw) return true;
-  try {
-    const parsed = JSON.parse(raw) as Record<string, unknown>;
-    return !Array.isArray(parsed.nodes) && !parsed.nodes;
-  } catch {
-    return raw.includes('"rootId"') && !raw.includes('"nodes"');
-  }
-}
+/** Haiku 4.5 supports 64K output; 8192 truncates large body plans mid-`nodes`. */
+const MAX_OUTPUT_TOKENS = 32_768;
 
 async function requestAnthropicGenotypeEdit(
   apiKey: string,
@@ -191,7 +179,7 @@ async function requestAnthropicGenotypeEdit(
     },
     body: JSON.stringify({
       model,
-      max_tokens: 8192,
+      max_tokens: MAX_OUTPUT_TOKENS,
       system:
         'You edit virtual creature body plans for a physics locomotion simulator. ' +
         'Always call propose_genotype_edit with the FULL edited body plan: ' +
@@ -253,22 +241,5 @@ export async function callAnthropicForGenotypeEdit(
   | { ok: true; edit: LLMGenotypeEdit; source: 'tool' | 'text' }
   | { ok: false; code: string; error: string; detail?: string; raw?: string }
 > {
-  let result = await requestAnthropicGenotypeEdit(apiKey, model, prompt);
-  if (result.ok) {
-    return { ok: true, edit: result.edit, source: result.source };
-  }
-
-  const shouldRetry =
-    result.code === 'SCHEMA_INVALID' &&
-    (nodesMissingFromRaw(result.raw) || result.stopReason === 'max_tokens');
-
-  if (shouldRetry) {
-    console.warn('[llm/mutate] retrying — nodes missing or response truncated');
-    result = await requestAnthropicGenotypeEdit(apiKey, model, prompt + RETRY_HINT);
-    if (result.ok) {
-      return { ok: true, edit: result.edit, source: result.source };
-    }
-  }
-
-  return result;
+  return requestAnthropicGenotypeEdit(apiKey, model, prompt);
 }
