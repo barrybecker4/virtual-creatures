@@ -7,10 +7,11 @@ export {
 
 export {
   DirectGraphEditor,
-  defaultEdgeTransform,
   nodeCapForTask,
   type DirectGraphEditorContext,
 } from './directGraphEditor.js';
+
+export { defaultEdgeTransform } from '../kinematics/bodyKinematics.js';
 
 export {
   createSeedDirectGraph,

@@ -1,5 +1,12 @@
 import RAPIER from '@dimforge/rapier3d-compat';
 import { decode } from '../encodings/decode.js';
+import {
+  hingeToLocalAnchors,
+  localPointToWorld,
+  localToWorld,
+  rotateVec,
+  worldToLocal,
+} from '../kinematics/bodyKinematics.js';
 import type { FitnessResult, Genotype, Phenotype, SimulationFrame, SimulationState } from '../types.js';
 import { getTask, motorCommand, motorVelocity, SWIM_SURFACE_Y, type TaskDefinition } from './tasks.js';
 
@@ -46,47 +53,6 @@ function createColliderDesc(
   return RAPIER.ColliderDesc.cuboid(dims[0] * 0.5, dims[1] * 0.5, dims[2] * 0.5).setDensity(
     density,
   );
-}
-
-function rotateVec(
-  q: [number, number, number, number],
-  v: [number, number, number],
-): [number, number, number] {
-  const [x, y, z] = v;
-  const [qx, qy, qz, qw] = q;
-  const ix = qw * x + qy * z - qz * y;
-  const iy = qw * y + qz * x - qx * z;
-  const iz = qw * z + qx * y - qy * x;
-  const iw = -qx * x - qy * y - qz * z;
-  return [
-    ix * qw + iw * -qx + iy * -qz - iz * -qy,
-    iy * qw + iw * -qy + iz * -qx - ix * -qz,
-    iz * qw + iw * -qz + ix * -qy - iy * -qx,
-  ];
-}
-
-/** World offset → body-local using the spawn orientation (xyzw). */
-function worldOffsetToLocal(
-  rotation: [number, number, number, number],
-  worldOffset: [number, number, number],
-): { x: number; y: number; z: number } {
-  const inv: [number, number, number, number] = [-rotation[0], -rotation[1], -rotation[2], rotation[3]];
-  const v = rotateVec(inv, worldOffset);
-  return { x: v[0], y: v[1], z: v[2] };
-}
-
-function localToWorld(
-  q: [number, number, number, number],
-  v: [number, number, number],
-): [number, number, number] {
-  return rotateVec(q, v);
-}
-
-function worldToLocal(
-  q: [number, number, number, number],
-  v: [number, number, number],
-): [number, number, number] {
-  return rotateVec([-q[0], -q[1], -q[2], q[3]], v);
 }
 
 /**
@@ -196,8 +162,7 @@ function localAnchorToWorld(
 ): [number, number, number] {
   const t = body.translation();
   const r = body.rotation();
-  const rotated = rotateVec([r.x, r.y, r.z, r.w], [local.x, local.y, local.z]);
-  return [t.x + rotated[0], t.y + rotated[1], t.z + rotated[2]];
+  return localPointToWorld(t, [r.x, r.y, r.z, r.w], local);
 }
 
 /** World-space distance between an impulse joint's two anchors (0 when coincident). */
@@ -302,18 +267,15 @@ export async function simulate(opts: SimulateOptions): Promise<FitnessResult> {
     if (!child || !parent || !parentPart) continue;
 
     const hingeWorld = part.joint.anchor;
-    const parentOff: [number, number, number] = [
-      hingeWorld[0] - parentPart.position[0],
-      hingeWorld[1] - parentPart.position[1],
-      hingeWorld[2] - parentPart.position[2],
-    ];
-    const childOff: [number, number, number] = [
-      hingeWorld[0] - part.position[0],
-      hingeWorld[1] - part.position[1],
-      hingeWorld[2] - part.position[2],
-    ];
-    const anchorParent = worldOffsetToLocal(parentPart.rotation, parentOff);
-    const anchorChild = worldOffsetToLocal(part.rotation, childOff);
+    const anchors = hingeToLocalAnchors({
+      parentCom: parentPart.position,
+      parentRotation: parentPart.rotation,
+      childCom: part.position,
+      childRotation: part.rotation,
+      hingeWorld,
+    });
+    const anchorParent = anchors.parent;
+    const anchorChild = anchors.child;
     const axis = {
       x: part.joint.axis[0],
       y: part.joint.axis[1],

@@ -24,6 +24,11 @@ export { decode, decodeDirectGraph, decodeCppn } from './encodings/decode.js';
 export { simulate, evaluateGenotype, initRapier } from './simulation/simulate.js';
 export { walkTask, jumpTask, reachTask, swimTask, getTask, TASKS } from './simulation/tasks.js';
 export type { BehaviorSpace, BehaviorAxis } from './simulation/tasks.js';
+export {
+  computeChildAttachFrame,
+  defaultEdgeTransform,
+  hingeToLocalAnchors,
+} from './kinematics/bodyKinematics.js';
 export { RandomMutation } from './operators/randomMutation.js';
 export { SubtreeCrossover } from './operators/subtreeCrossover.js';
 export { TournamentSelection, NoveltySearchSelection } from './operators/selection.js';

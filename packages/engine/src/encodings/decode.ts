@@ -1,5 +1,6 @@
 import { asCppn, evaluateCppn } from './cppn.js';
 import { asDirectGraph } from './directGraph.js';
+import { computeChildAttachFrame } from '../kinematics/bodyKinematics.js';
 import type {
   Genotype,
   NeuralController,
@@ -7,63 +8,6 @@ import type {
   RigidBodyGraph,
   RigidPart,
 } from '../types.js';
-
-function mulQuat(
-  a: [number, number, number, number],
-  b: [number, number, number, number],
-): [number, number, number, number] {
-  const [ax, ay, az, aw] = a;
-  const [bx, by, bz, bw] = b;
-  return [
-    aw * bx + ax * bw + ay * bz - az * by,
-    aw * by - ax * bz + ay * bw + az * bx,
-    aw * bz + ax * by - ay * bx + az * bw,
-    aw * bw - ax * bx - ay * by - az * bz,
-  ];
-}
-
-function rotateVec(
-  q: [number, number, number, number],
-  v: [number, number, number],
-): [number, number, number] {
-  const [x, y, z] = v;
-  const [qx, qy, qz, qw] = q;
-  const ix = qw * x + qy * z - qz * y;
-  const iy = qw * y + qz * x - qx * z;
-  const iz = qw * z + qx * y - qy * x;
-  const iw = -qx * x - qy * y - qz * z;
-  return [
-    ix * qw + iw * -qx + iy * -qz - iz * -qy,
-    iy * qw + iw * -qy + iz * -qx - ix * -qz,
-    iz * qw + iw * -qz + ix * -qy - iy * -qx,
-  ];
-}
-
-/**
- * Push a parent-local attach offset onto (or outside) the parent AABB surface
- * so limbs don't spawn nested inside the torso mesh.
- */
-function attachOnParentSurface(
-  local: [number, number, number],
-  parentDims: [number, number, number],
-): [number, number, number] {
-  const half: [number, number, number] = [
-    Math.max(0.04, parentDims[0] * 0.5),
-    Math.max(0.04, parentDims[1] * 0.5),
-    Math.max(0.04, parentDims[2] * 0.5),
-  ];
-  let [lx, ly, lz] = local;
-  if (Math.hypot(lx, ly, lz) < 1e-4) {
-    ly = -half[1];
-  }
-  const ax = Math.abs(lx) / half[0];
-  const ay = Math.abs(ly) / half[1];
-  const az = Math.abs(lz) / half[2];
-  const t = Math.max(ax, ay, az, 1e-6);
-  // Scale to the surface (t<1 → inside), then a small outward margin
-  const s = (1 / t) * 1.06;
-  return [lx * s, ly * s, lz * s];
-}
 
 /** Expand direct-graph genotype into a concrete rigid body graph (Sims-style). */
 export function decodeDirectGraph(genotype: Genotype): Phenotype {
@@ -139,35 +83,22 @@ export function decodeDirectGraph(genotype: Genotype): Phenotype {
       if (isRecursive && frame.recursiveBudget <= 0) continue;
 
       let localPos = [...edge.transform.position] as [number, number, number];
-      if (edge.reflection) localPos = [-localPos[0], localPos[1], localPos[2]];
-      localPos = attachOnParentSurface(localPos, node.dimensions);
-
-      const worldOffset = rotateVec(frame.rotation, localPos);
-      const attach: [number, number, number] = [
-        frame.position[0] + worldOffset[0],
-        frame.position[1] + worldOffset[1],
-        frame.position[2] + worldOffset[2],
-      ];
-      const len = Math.hypot(worldOffset[0], worldOffset[1], worldOffset[2]);
-      const dir: [number, number, number] =
-        len > 1e-5
-          ? [worldOffset[0] / len, worldOffset[1] / len, worldOffset[2] / len]
-          : [0, -1, 0];
-      // Place the child's COM past the hinge so the limb articulates at the joint
-      const along = Math.max(childNode.dimensions[1] * 0.55 + 0.05, 0.14);
-      const childPos: [number, number, number] = [
-        attach[0] + dir[0] * along,
-        attach[1] + dir[1] * along,
-        attach[2] + dir[2] * along,
-      ];
-      const childRot = mulQuat(frame.rotation, edge.transform.rotation);
+      const childFrame = computeChildAttachFrame({
+        parentPosition: frame.position,
+        parentRotation: frame.rotation,
+        parentDimensions: node.dimensions,
+        localAttach: localPos,
+        edgeRotation: edge.transform.rotation,
+        reflection: edge.reflection,
+        childDimensions: childNode.dimensions,
+      });
 
       queue.push({
         nodeId: edge.childNodeId,
         parentPartId: partId,
-        position: childPos,
-        attach,
-        rotation: childRot,
+        position: childFrame.childComWorld,
+        attach: childFrame.hingeWorld,
+        rotation: childFrame.childRotation,
         depth: frame.depth + 1,
         recursiveBudget: isRecursive
           ? Math.min(frame.recursiveBudget - 1, edge.recursiveLimit ?? 2)

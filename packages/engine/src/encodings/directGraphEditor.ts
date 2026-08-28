@@ -1,9 +1,19 @@
 import type { LLMBodyNode, LLMChildRef } from '@vc/shared';
+import {
+  anteriorChainOffset,
+  defaultEdgeTransform,
+  distalExtensionOffset,
+  GRAFT_ATTACH_OFFSET,
+  GRAFT_ROOT_ATTACH_OFFSET,
+  mirrorAttachPosition,
+  suggestRandomAttachOffset,
+} from '../kinematics/bodyKinematics.js';
 import type { BodyEdge, BodyNode, DirectGraphData, NeuronSpec } from '../types.js';
 import { pick, uuid } from '../util/rng.js';
 import { cloneDirectGraphData, collectSubtreeIds, listNodeIds } from './directGraphOps.js';
 
 export { cloneDirectGraphData, collectSubtreeIds, listNodeIds } from './directGraphOps.js';
+export { defaultEdgeTransform } from '../kinematics/bodyKinematics.js';
 
 /** Context for stochastic topology edits (mutation, crossover). */
 export interface DirectGraphEditorContext {
@@ -27,31 +37,6 @@ function limbNeurons(rng: () => number, walkBias: boolean, phase: number): Neuro
     },
     { kind: 'motor', weight: 0.65 + rng() * 0.35 },
   ];
-}
-
-function attachOffset(
-  parent: BodyNode,
-  walkBias: boolean,
-  rng: () => number,
-  yaw = rng() * Math.PI * 2,
-): [number, number, number] {
-  const parentHalf =
-    Math.max(parent.dimensions[0], parent.dimensions[1], parent.dimensions[2]) * 0.5;
-  const radial = parentHalf * (0.85 + rng() * 0.35);
-  if (walkBias) {
-    if (rng() < 0.3) {
-      const anterior = rng() < 0.5;
-      return anterior
-        ? [-(parentHalf * (0.7 + rng() * 0.4)), (rng() - 0.5) * 0.08, (rng() - 0.5) * 0.1]
-        : [Math.cos(yaw) * radial * 0.6, (rng() - 0.5) * 0.06, Math.sin(yaw) * radial];
-    }
-    return [
-      Math.cos(yaw) * radial,
-      -parent.dimensions[1] * (0.35 + rng() * 0.35),
-      Math.sin(yaw) * radial * 0.85,
-    ];
-  }
-  return [(rng() * 2 - 1) * 0.25, -0.2 - rng() * 0.2, (rng() * 2 - 1) * 0.1];
 }
 
 function walkSwingAxis(rng: () => number): [number, number, number] {
@@ -87,29 +72,6 @@ function buildEdgeTransformMap(nodes: Record<string, BodyNode>): Map<string, Bod
     }
   }
   return map;
-}
-
-/** Default limb attachment when the LLM adds topology without explicit transforms. */
-export function defaultEdgeTransform(
-  childIndex: number,
-  taskId?: string,
-): { position: [number, number, number]; rotation: [number, number, number, number] } {
-  if (taskId === 'swim') {
-    return { position: [0.05, 0, 0.14], rotation: [0, 0, 0, 1] };
-  }
-  const slots: [number, number, number][] = [
-    [-0.18, -0.35, 0.12],
-    [0.18, -0.35, 0.12],
-    [-0.18, -0.35, -0.12],
-    [0.18, -0.35, -0.12],
-    [0, -0.35, 0.18],
-    [-0.18, -0.35, 0],
-    [-0.28, 0, 0],
-    [0.12, -0.02, 0.22],
-    [0.12, -0.02, -0.22],
-    [-0.12, 0, 0.2],
-  ];
-  return { position: slots[childIndex % slots.length]!, rotation: [0, 0, 0, 1] };
 }
 
 /**
@@ -216,7 +178,7 @@ export class DirectGraphEditor {
     parent.children.push({
       childNodeId: childId,
       transform: {
-        position: attachOffset(parent, walkBias, this.ctx.rng),
+        position: suggestRandomAttachOffset(parent, walkBias, this.ctx.rng),
         rotation: [0, 0, 0, 1],
       },
     });
@@ -256,7 +218,7 @@ export class DirectGraphEditor {
     tip.children.push({
       childNodeId: segId,
       transform: {
-        position: [0, -tip.dimensions[1] * 0.85, 0],
+        position: distalExtensionOffset(tip.dimensions),
         rotation: [0, 0, 0, 1],
       },
     });
@@ -299,12 +261,8 @@ export class DirectGraphEditor {
         childNodeId: id,
         transform: {
           position: alongX
-            ? ([-parent.dimensions[0] * 0.7 - parent.dimensions[1] * 0.3, 0, 0] as [
-                number,
-                number,
-                number,
-              ])
-            : attachOffset(parent, walkBias, this.ctx.rng),
+            ? anteriorChainOffset(parent.dimensions)
+            : suggestRandomAttachOffset(parent, walkBias, this.ctx.rng),
           rotation: [0, 0, 0, 1],
         },
       });
@@ -362,14 +320,14 @@ export class DirectGraphEditor {
     parent.children.push({
       childNodeId: thighId,
       transform: {
-        position: attachOffset(parent, walkBias, this.ctx.rng),
+        position: suggestRandomAttachOffset(parent, walkBias, this.ctx.rng),
         rotation: [0, 0, 0, 1],
       },
     });
     thigh.children.push({
       childNodeId: shinId,
       transform: {
-        position: [0, -thigh.dimensions[1] * 0.85, 0],
+        position: distalExtensionOffset(thigh.dimensions),
         rotation: [0, 0, 0, 1],
       },
     });
@@ -424,14 +382,7 @@ export class DirectGraphEditor {
       };
     }
 
-    const mirroredPos: [number, number, number] = [
-      link.edge.transform.position[0],
-      link.edge.transform.position[1],
-      -link.edge.transform.position[2],
-    ];
-    if (Math.abs(mirroredPos[2]) < 0.04) {
-      mirroredPos[2] = mirroredPos[2] <= 0 ? -0.18 : 0.18;
-    }
+    const mirroredPos = mirrorAttachPosition(link.edge.transform.position);
 
     this.data.nodes[link.parentId]!.children.push({
       childNodeId: idMap.get(sourceId)!,
@@ -507,7 +458,7 @@ export class DirectGraphEditor {
       this.data.nodes[parentId]!.children.push({
         childNodeId: newRoot,
         transform: replacedEdge?.transform ?? {
-          position: [0, -0.25, 0],
+          position: [...GRAFT_ATTACH_OFFSET],
           rotation: [0, 0, 0, 1],
         },
         reflection: replacedEdge?.reflection,
@@ -515,7 +466,7 @@ export class DirectGraphEditor {
     } else {
       this.data.nodes[this.data.rootId]!.children.push({
         childNodeId: newRoot,
-        transform: { position: [0, -0.3, 0], rotation: [0, 0, 0, 1] },
+        transform: { position: [...GRAFT_ROOT_ATTACH_OFFSET], rotation: [0, 0, 0, 1] },
       });
     }
     return true;

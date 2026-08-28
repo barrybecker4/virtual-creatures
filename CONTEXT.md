@@ -24,6 +24,10 @@ _Avoid_: instance, model, mesh
 The module that owns all structural edits to a direct-graph body plan — add, extend, mirror, graft, remove, and LLM rebuild.
 _Avoid_: graph service, topology handler, body builder (for mutation/crossover edits)
 
+**Body kinematics**:
+The module that owns attach geometry — parent-local offsets, surface snap, hinge placement, child COM offset, and quaternion transforms shared by decode and simulation.
+_Avoid_: transform utils, math helpers, attachment service
+
 **Evolution session**:
 One run of the generational loop from seeded population through selection, variation, and evaluation.
 _Avoid_: job, batch, experiment (unless referring to the CLI eval harness)
