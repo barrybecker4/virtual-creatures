@@ -45,7 +45,10 @@ export {
   plateauMacroProbability,
   buildMutationPrompt,
   applyLLMEdit,
+  normalizeAndApplyEdit,
   serializeGenotypeForLLM,
   HttpEvolutionLLMClient,
+  MockEvolutionLLMClient,
 } from './llm/llmGuided.js';
 export type { EvolutionLLMClient } from './llm/llmGuided.js';
+export { parseGenotypeEdit, normalizeGenotypeEdit } from '@vc/shared';

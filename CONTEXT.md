@@ -28,6 +28,10 @@ _Avoid_: graph service, topology handler, body builder (for mutation/crossover e
 The module that owns attach geometry — parent-local offsets, surface snap, hinge placement, child COM offset, and quaternion transforms shared by decode and simulation.
 _Avoid_: transform utils, math helpers, attachment service
 
+**Genotype edit**:
+A validated LLM body-plan proposal (`nodes`, `rootId`, `reasoning`) normalized and applied to a direct-graph parent.
+_Avoid_: mutation delta, patch, LLM response
+
 **Evolution session**:
 One run of the generational loop from seeded population through selection, variation, and evaluation.
 _Avoid_: job, batch, experiment (unless referring to the CLI eval harness)

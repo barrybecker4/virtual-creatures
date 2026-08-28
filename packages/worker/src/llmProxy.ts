@@ -1,4 +1,4 @@
-import { LLMGenotypeSchema } from '@vc/shared';
+import { parseGenotypeEdit, tryParseGenotypeEdit, type LLMGenotypeEdit } from '@vc/shared';
 
 const GENOTYPE_EDIT_TOOL = {
   name: 'propose_genotype_edit',
@@ -103,126 +103,6 @@ type AnthropicBlock =
   | { type: 'text'; text?: string }
   | { type: 'tool_use'; name?: string; input?: unknown };
 
-function clamp(n: number, lo: number, hi: number): number {
-  return Math.max(lo, Math.min(hi, n));
-}
-
-function coerceNodesArray(nodes: unknown): unknown[] | undefined {
-  if (Array.isArray(nodes)) return nodes;
-  if (nodes && typeof nodes === 'object') {
-    return Object.values(nodes as Record<string, unknown>);
-  }
-  return undefined;
-}
-
-/** Coerce common LLM mistakes before Zod validation. */
-export function normalizeGenotypeEdit(raw: unknown): unknown {
-  if (!raw || typeof raw !== 'object') return raw;
-  const edit = { ...(raw as Record<string, unknown>) };
-
-  // Unwrap nested { genotype: { nodes, rootId } } or { edit: { nodes } }
-  for (const key of ['genotype', 'edit', 'body', 'bodyPlan'] as const) {
-    const nested = edit[key];
-    if (nested && typeof nested === 'object') {
-      const n = nested as Record<string, unknown>;
-      if (edit.nodes == null && n.nodes != null) edit.nodes = n.nodes;
-      if (edit.rootId == null && n.rootId != null) edit.rootId = n.rootId;
-    }
-  }
-
-  const nodes = coerceNodesArray(edit.nodes);
-  if (!nodes) return edit;
-
-  return {
-    ...edit,
-    rootId: String(edit.rootId ?? ''),
-    reasoning: String(edit.reasoning ?? ''),
-    nodes: nodes.map((node) => {
-      if (!node || typeof node !== 'object') return node;
-      const n = node as Record<string, unknown>;
-      const shape = n.shape === 'box' || n.shape === 'capsule' ? n.shape : 'capsule';
-
-      const dimsRaw = Array.isArray(n.dimensions) ? n.dimensions.map(Number) : [0.1, 0.1, 0.1];
-      const dimensions = [
-        clamp(dimsRaw[0] ?? 0.1, 0.02, 2),
-        clamp(dimsRaw[1] ?? 0.1, 0.02, 2),
-        clamp(dimsRaw[2] ?? 0.1, 0.02, 2),
-      ];
-
-      const jointRaw =
-        n.joint && typeof n.joint === 'object' ? (n.joint as Record<string, unknown>) : {};
-      const jointType =
-        jointRaw.type === 'hinge' || jointRaw.type === 'universal' || jointRaw.type === 'fixed'
-          ? jointRaw.type
-          : 'hinge';
-      const limitsRaw = Array.isArray(jointRaw.limits) ? jointRaw.limits.map(Number) : [-1, 1];
-      const limits = [limitsRaw[0] ?? -1, limitsRaw[1] ?? 1];
-      const axisRaw = Array.isArray(jointRaw.axis) ? jointRaw.axis.map(Number) : undefined;
-      const axis =
-        axisRaw && axisRaw.length >= 3
-          ? [axisRaw[0] ?? 0, axisRaw[1] ?? 0, axisRaw[2] ?? 1]
-          : undefined;
-
-      const children = Array.isArray(n.children)
-        ? n.children.map((c) => {
-            if (typeof c === 'string') return c;
-            if (c && typeof c === 'object') {
-              const child = c as Record<string, unknown>;
-              const id = String(child.id ?? child.childNodeId ?? '');
-              const posRaw = Array.isArray(child.position) ? child.position.map(Number) : undefined;
-              const rotRaw = Array.isArray(child.rotation) ? child.rotation.map(Number) : undefined;
-              if (!posRaw || posRaw.length < 3) return id;
-              return {
-                id,
-                position: [posRaw[0] ?? 0, posRaw[1] ?? 0, posRaw[2] ?? 0],
-                ...(rotRaw && rotRaw.length >= 4
-                  ? {
-                      rotation: [
-                        rotRaw[0] ?? 0,
-                        rotRaw[1] ?? 0,
-                        rotRaw[2] ?? 0,
-                        rotRaw[3] ?? 1,
-                      ],
-                    }
-                  : {}),
-              };
-            }
-            return String(c);
-          })
-        : [];
-
-      const neurons = Array.isArray(n.neurons)
-        ? n.neurons.map((spec) => {
-            if (!spec || typeof spec !== 'object') return spec;
-            const s = spec as Record<string, unknown>;
-            const kind =
-              s.kind === 'oscillator' || s.kind === 'sensor' || s.kind === 'motor'
-                ? s.kind
-                : 'motor';
-            const out: Record<string, unknown> = { kind };
-            if (s.frequency != null) out.frequency = Number(s.frequency);
-            if (s.phase != null) out.phase = Number(s.phase);
-            if (s.amplitude != null) out.amplitude = Number(s.amplitude);
-            if (s.weight != null) out.weight = Number(s.weight);
-            if (s.dutyCycle != null) {
-              out.dutyCycle = clamp(Number(s.dutyCycle), 0.15, 1);
-            }
-            return out;
-          })
-        : undefined;
-
-      return {
-        id: String(n.id ?? ''),
-        shape,
-        dimensions,
-        joint: axis ? { type: jointType, limits, axis } : { type: jointType, limits },
-        children,
-        ...(neurons ? { neurons } : {}),
-      };
-    }),
-  };
-}
-
 function parseJsonFromText(text: string): unknown | undefined {
   const fenced = text.match(/```(?:json)?\s*([\s\S]*?)```/i);
   const candidate = fenced?.[1]?.trim() ?? text.trim();
@@ -240,42 +120,33 @@ function parseJsonFromText(text: string): unknown | undefined {
 }
 
 export function extractGenotypeEdit(content: AnthropicBlock[]): {
-  edit?: ReturnType<typeof LLMGenotypeSchema.parse>;
+  edit?: LLMGenotypeEdit;
   source: 'tool' | 'text';
   rawText?: string;
   parseError?: string;
 } {
   const toolBlock = content.find((b) => b.type === 'tool_use' && b.name === GENOTYPE_EDIT_TOOL.name);
   if (toolBlock?.type === 'tool_use' && toolBlock.input) {
-    try {
-      return {
-        edit: LLMGenotypeSchema.parse(normalizeGenotypeEdit(toolBlock.input)),
-        source: 'tool',
-      };
-    } catch (err) {
-      // Fall through to text blocks — model sometimes splits data across blocks
+    const parsed = tryParseGenotypeEdit(toolBlock.input);
+    if (parsed.ok) {
+      return { edit: parsed.edit, source: 'tool' };
     }
   }
 
   const textBlocks = content.filter((b) => b.type === 'text').map((b) => b.text ?? '');
   for (const text of textBlocks) {
-    const parsed = parseJsonFromText(text);
-    if (!parsed) continue;
-    try {
-      return {
-        edit: LLMGenotypeSchema.parse(normalizeGenotypeEdit(parsed)),
-        source: 'text',
-      };
-    } catch {
-      /* try next block */
+    const raw = parseJsonFromText(text);
+    if (!raw) continue;
+    const parsed = tryParseGenotypeEdit(raw);
+    if (parsed.ok) {
+      return { edit: parsed.edit, source: 'text' };
     }
   }
 
   if (toolBlock?.type === 'tool_use' && toolBlock.input) {
-    try {
-      LLMGenotypeSchema.parse(normalizeGenotypeEdit(toolBlock.input));
-    } catch (err) {
-      return { source: 'tool', parseError: String(err), rawText: JSON.stringify(toolBlock.input) };
+    const parsed = tryParseGenotypeEdit(toolBlock.input);
+    if (!parsed.ok) {
+      return { source: 'tool', parseError: parsed.error, rawText: JSON.stringify(toolBlock.input) };
     }
   }
 
@@ -305,7 +176,7 @@ async function requestAnthropicGenotypeEdit(
 ): Promise<
   | {
       ok: true;
-      edit: ReturnType<typeof LLMGenotypeSchema.parse>;
+      edit: LLMGenotypeEdit;
       source: 'tool' | 'text';
       stopReason?: string;
     }
@@ -379,7 +250,7 @@ export async function callAnthropicForGenotypeEdit(
   model: string,
   prompt: string,
 ): Promise<
-  | { ok: true; edit: ReturnType<typeof LLMGenotypeSchema.parse>; source: 'tool' | 'text' }
+  | { ok: true; edit: LLMGenotypeEdit; source: 'tool' | 'text' }
   | { ok: false; code: string; error: string; detail?: string; raw?: string }
 > {
   let result = await requestAnthropicGenotypeEdit(apiKey, model, prompt);
