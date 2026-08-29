@@ -259,7 +259,7 @@ export async function simulate(opts: SimulateOptions): Promise<FitnessResult> {
   const dt = opts.dt ?? 1 / 60;
   const replayStride = opts.replayStride ?? 2;
   const water = opts.task.environment === 'water';
-  const maxSteps = opts.maxSteps ?? (water ? 900 : 600);
+  const maxSteps = opts.maxSteps ?? (water ? 900 : opts.task.id === 'climb' ? 900 : 600);
 
   const world = new RAPIER.World({ x: 0, y: -9.81, z: 0 });
   world.timestep = dt;

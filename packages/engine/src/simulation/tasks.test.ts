@@ -158,7 +158,27 @@ describe('climbTask scoring', () => {
     expect(scored.raw?.exploded).toBe(1);
   });
 
-  it('returns zero when near target horizontally but still on the ground', () => {
+  it('gives approach credit for moving toward the stair foot', () => {
+    const idle = climbTask.score(
+      baseState({
+        initialComPosition: [0, 1.15, 0],
+        comPosition: [0, 1.15, 0],
+        maxComHeight: 1.15,
+      }),
+    );
+    const approaching = climbTask.score(
+      baseState({
+        initialComPosition: [0, 1.15, 0],
+        comPosition: [0.45, 1.1, 0],
+        maxComHeight: 1.2,
+      }),
+    );
+    expect(approaching.raw?.stage).toBe(1);
+    expect(approaching.scalarFitness).toBeGreaterThan(idle.scalarFitness);
+    expect(approaching.scalarFitness).toBeGreaterThan(0.05);
+  });
+
+  it('barely scores wall-hugging beside the stairs', () => {
     const besideWall = climbTask.score(
       baseState({
         initialComPosition: [0, 1.15, 0],
@@ -166,24 +186,11 @@ describe('climbTask scoring', () => {
         maxComHeight: 1.2,
       }),
     );
-    expect(besideWall.raw?.onStairs).toBe(0);
-    expect(besideWall.raw?.gatePassed).toBe(0);
-    expect(besideWall.scalarFitness).toBe(0);
+    expect(besideWall.raw?.underCliff).toBe(1);
+    expect(besideWall.scalarFitness).toBeLessThan(0.05);
   });
 
-  it('returns zero when elevation gate fails', () => {
-    const noProgress = climbTask.score(
-      baseState({
-        initialComPosition: [0, 1.15, 0],
-        comPosition: [0.2, CLIMB_TARGET[1], 0],
-        maxComHeight: CLIMB_TARGET[1],
-      }),
-    );
-    expect(noProgress.raw?.gatePassed).toBe(0);
-    expect(noProgress.scalarFitness).toBe(0);
-  });
-
-  it('scores a mid-stair climber above a ground-level approach', () => {
+  it('scores a mid-stair climber well above approach or wall-hug', () => {
     const midY = CLIMB_SUMMIT_Y * 0.5;
     const midX = CLIMB_STAIRS_START_X + CLIMB_STEP_COUNT * 0.5 * CLIMB_STEP_RUN;
     const climber = climbTask.score(
@@ -193,6 +200,13 @@ describe('climbTask scoring', () => {
         maxComHeight: midY + 0.4,
       }),
     );
+    const approach = climbTask.score(
+      baseState({
+        initialComPosition: [0, 1.15, 0],
+        comPosition: [0.4, 1.1, 0],
+        maxComHeight: 1.2,
+      }),
+    );
     const ground = climbTask.score(
       baseState({
         initialComPosition: [0, 1.15, 0],
@@ -200,9 +214,10 @@ describe('climbTask scoring', () => {
         maxComHeight: 1.25,
       }),
     );
-    expect(climber.raw?.gatePassed).toBe(1);
+    expect(climber.raw?.onStairs).toBe(1);
+    expect(climber.scalarFitness).toBeGreaterThan(approach.scalarFitness);
     expect(climber.scalarFitness).toBeGreaterThan(ground.scalarFitness);
-    expect(ground.scalarFitness).toBe(0);
+    expect(climber.scalarFitness).toBeGreaterThan(1);
   });
 
   it('scores summit arrival highest', () => {
@@ -222,7 +237,7 @@ describe('climbTask scoring', () => {
         maxComHeight: midY + 0.4,
       }),
     );
-    expect(summit.raw?.gatePassed).toBe(1);
+    expect(summit.raw?.onStairs).toBe(1);
     expect(summit.scalarFitness).toBeGreaterThan(mid.scalarFitness);
     expect(summit.scalarFitness).toBeGreaterThan(5);
   });

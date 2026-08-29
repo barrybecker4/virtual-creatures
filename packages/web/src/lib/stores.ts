@@ -1,5 +1,8 @@
+import { env } from '$env/dynamic/public';
 import { writable } from 'svelte/store';
 import type { FitnessResult, Genotype, ScoredGenotype, SimulationFrame, ArchiveSnapshot } from '@vc/engine';
+
+const defaultLlmBaseUrl = env.PUBLIC_LLM_BASE_URL?.replace(/\/$/, '') || 'http://127.0.0.1:8791';
 
 export interface RunSetup {
   taskId: 'walk' | 'jump' | 'reach' | 'swim' | 'climb';
@@ -47,7 +50,7 @@ export const setup = writable<RunSetup>({
   populationSize: 24,
   generations: 8,
   seed: 42,
-  llmBaseUrl: 'http://127.0.0.1:8791',
+  llmBaseUrl: defaultLlmBaseUrl,
   interactive: false,
   humanBlend: 1,
   eliteFraction: 0.5,

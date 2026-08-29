@@ -1,6 +1,6 @@
 import type { EvolutionContext, Genotype } from '../types.js';
 import { asDirectGraph, nodeCapForTask } from '../encodings/directGraph.js';
-import { CLIMB_TARGET } from '../simulation/tasks.js';
+import { CLIMB_STEP_COUNT, CLIMB_TARGET } from '../simulation/tasks.js';
 
 export function serializeGenotypeForLLM(genotype: Genotype): object {
   if (genotype.encoding !== 'direct-graph') {
@@ -36,8 +36,8 @@ function taskHints(
   const early = generation < 20;
   if (taskId === 'climb') {
     return [
-      `Climb fitness is dominated by height on the stairs (squared height progress), with a secondary bonus for reaching the summit target (${CLIMB_TARGET.join(', ')}). Walking beside the stair wall scores zero.`,
-      `Stairs rise along +X; reward multi-limb stepping, segmented legs that reach forward/up, and stable footholds on successive treads.`,
+      `Climb fitness is shaped: small credit for approaching the stair foot, then height² on the treads dominates, with a summit bonus. Walking beside the stair wall scores ~0.`,
+      `Stairs rise along +X (${CLIMB_STEP_COUNT} steps); reward multi-limb stepping, segmented legs that reach forward/up, and stable footholds on successive treads.`,
       `Explore bipeds, multipods, and jointed multi-segment legs. Prefer limbs that can plant on higher steps without tumbling off sideways.`,
       `Leg attachments should reach toward the ground and slightly forward (+X). You CAN set each child's position/rotation.`,
       early

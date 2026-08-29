@@ -25,6 +25,8 @@ pnpm dev                  # SvelteKit UI (http://localhost:5173)
 pnpm dev:worker           # Cloudflare Worker (http://127.0.0.1:8791)
 ```
 
+**Deploy to Cloudflare:** see [DEPLOYMENT.md](./DEPLOYMENT.md) (Git-connected Pages for `@vc/web` + CLI-deployed `vc-worker`).
+
 For real LLM edits:
 
 ```bash

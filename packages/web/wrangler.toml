@@ -1,0 +1,15 @@
+name = "virtual-creatures"
+compatibility_date = "2025-08-15"
+pages_build_output_dir = ".svelte-kit/cloudflare"
+compatibility_flags = ["nodejs_compat"]
+
+# Client default for the LLM / gallery / elites worker.
+# Override in Cloudflare Pages → Settings → Environment variables for preview/production.
+[vars]
+PUBLIC_LLM_BASE_URL = "http://127.0.0.1:8791"
+
+[env.preview]
+vars = { PUBLIC_LLM_BASE_URL = "https://vc-worker.barrybecker4.workers.dev" }
+
+[env.production]
+vars = { PUBLIC_LLM_BASE_URL = "https://vc-worker.barrybecker4.workers.dev" }

@@ -1,12 +1,12 @@
 name = "vc-worker"
 main = "src/index.ts"
-compatibility_date = "2024-12-01"
+compatibility_date = "2025-08-15"
 compatibility_flags = ["nodejs_compat"]
 
 [[d1_databases]]
 binding = "DB"
 database_name = "vc-creatures"
-database_id = "00000000-0000-0000-0000-000000000001"
+database_id = "3d74e0d1-b604-4a6b-8ea8-719f519f640d"
 migrations_dir = "migrations"
 
 [[r2_buckets]]
@@ -15,7 +15,8 @@ bucket_name = "vc-replays"
 
 [[kv_namespaces]]
 binding = "CACHE"
-id = "00000000-0000-0000-0000-000000000002"
+id = "81557d46ce6f44dab9ef4a6ec4ad9eb1"
+preview_id = "afc67a9136124e82985f8e8e94e38359"
 
 [durable_objects]
 bindings = [
@@ -24,7 +25,7 @@ bindings = [
 
 [[migrations]]
 tag = "v1"
-new_classes = ["EvolutionRun"]
+new_sqlite_classes = ["EvolutionRun"]
 
 [vars]
 ANTHROPIC_MODEL = "claude-haiku-4-5-20251001"

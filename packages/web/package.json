@@ -6,8 +6,9 @@
   "scripts": {
     "dev": "vite dev",
     "build": "vite build",
-    "preview": "vite preview",
-    "typecheck": "svelte-check --tsconfig ./tsconfig.json"
+    "preview": "wrangler pages dev .svelte-kit/cloudflare",
+    "typecheck": "svelte-check --tsconfig ./tsconfig.json",
+    "deploy": "pnpm run build && wrangler pages deploy .svelte-kit/cloudflare"
   },
   "dependencies": {
     "@threlte/core": "^8.0.1",
@@ -16,6 +17,7 @@
     "three": "^0.171.0"
   },
   "devDependencies": {
+    "@cloudflare/workers-types": "^4.20241218.0",
     "@sveltejs/adapter-cloudflare": "^5.0.0",
     "@sveltejs/kit": "^2.15.0",
     "@sveltejs/vite-plugin-svelte": "^5.0.3",
@@ -23,6 +25,7 @@
     "svelte": "^5.16.0",
     "svelte-check": "^4.1.1",
     "typescript": "^5.7.2",
-    "vite": "^6.0.6"
+    "vite": "^6.0.6",
+    "wrangler": "^3.99.0"
   }
 }

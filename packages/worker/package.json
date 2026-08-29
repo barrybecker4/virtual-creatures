@@ -8,7 +8,8 @@
     "deploy": "wrangler deploy",
     "typecheck": "tsc --noEmit",
     "build": "tsc --noEmit",
-    "db:migrate:local": "wrangler d1 migrations apply vc-creatures --local"
+    "db:migrate:local": "wrangler d1 migrations apply vc-creatures --local",
+    "db:migrate:remote": "wrangler d1 migrations apply vc-creatures --remote"
   },
   "dependencies": {
     "@vc/shared": "workspace:*",

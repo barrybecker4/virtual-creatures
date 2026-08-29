@@ -184,9 +184,9 @@ export const reachTask: TaskDefinition = {
 export const SWIM_SURFACE_Y = 2.2;
 
 /** Climb staircase geometry — shared by physics world and 3D viewer. */
-export const CLIMB_STEP_RISE = 0.15;
-export const CLIMB_STEP_RUN = 0.4;
-export const CLIMB_STEP_COUNT = 24;
+export const CLIMB_STEP_RISE = 0.12;
+export const CLIMB_STEP_RUN = 0.45;
+export const CLIMB_STEP_COUNT = 12;
 export const CLIMB_STEP_WIDTH = 1.2;
 export const CLIMB_STAIRS_START_X = 0.5;
 export const CLIMB_SUMMIT_Y = CLIMB_STEP_COUNT * CLIMB_STEP_RISE;
@@ -216,12 +216,12 @@ export function climbSurfaceY(x: number): number {
 export const climbTask: TaskDefinition = {
   id: 'climb',
   description:
-    'Climb the staircase — fitness is dominated by height on the stairs, with a bonus for reaching the summit',
+    'Climb the staircase — shaped fitness (approach → height on treads → summit); height dominates once on stairs',
   environment: 'land',
   behaviorSpace: {
     binsPerDim: 10,
     axes: [
-      { name: 'Peak height', range: [0, 6] },
+      { name: 'Peak height', range: [0, 4] },
       { name: 'Dist. to target', range: [0, 12] },
     ],
   },
@@ -229,33 +229,67 @@ export const climbTask: TaskDefinition = {
     const [tx, ty, tz] = CLIMB_TARGET;
     const [cx, cy, cz] = state.comPosition;
     const d = Math.hypot(cx - tx, cy - ty, cz - tz);
-    // Vertical error weighted 4× so ground-level approaches barely score
-    const weightedD = Math.hypot(cx - tx, 4 * (cy - ty), cz - tz);
-    const reachScore = Math.max(0, 10 - weightedD);
-
     const initialY = state.initialComPosition[1];
-    const heightDenom = Math.max(0.5, ty - initialY);
-    const peakGain = Math.max(0, state.maxComHeight - initialY);
-    const finalGain = Math.max(0, cy - initialY);
-    // Prefer ending high (on the climb) over a single mid-sim hop
-    const heightFrac = Math.min(1, (0.35 * peakGain + 0.65 * finalGain) / heightDenom);
-
     const surfaceY = climbSurfaceY(cx);
-    // Must be roughly above the local tread — blocks walking beside the stair wall
+    const zAlign = Math.max(0, 1 - Math.abs(cz) / (CLIMB_STEP_WIDTH * 0.7));
+
     const onStairs =
-      cy >= surfaceY - 0.08 && cy <= surfaceY + 1.35 && Math.abs(cz) <= CLIMB_STEP_WIDTH * 0.65;
-    const minClimbY = initialY + 2 * CLIMB_STEP_RISE;
-    const gatePassed = onStairs && cy >= minClimbY && cx >= CLIMB_ELEVATION_GATE_X;
+      cx >= CLIMB_STAIRS_START_X &&
+      cy >= surfaceY - 0.1 &&
+      cy <= surfaceY + 1.4 &&
+      Math.abs(cz) <= CLIMB_STEP_WIDTH * 0.65;
+    // High-x / low-y = walking beside the stair wall
+    const underCliff = cx >= CLIMB_STAIRS_START_X && cy < surfaceY - 0.15;
+
+    // Absolute elevation toward summit (not relative to spawn — spawn COM is already ~1.15)
+    const peakGain = Math.max(0, state.maxComHeight - initialY);
+    const heightFrac = Math.min(
+      1,
+      Math.max(0, (0.35 * state.maxComHeight + 0.65 * cy) / Math.max(0.5, ty)),
+    );
+
+    const xAlong = Math.min(
+      1,
+      Math.max(0, (cx - CLIMB_STAIRS_START_X) / Math.max(0.01, CLIMB_SUMMIT_X - CLIMB_STAIRS_START_X)),
+    );
+    const approach = Math.min(1, Math.max(0, cx / Math.max(0.01, CLIMB_STAIRS_START_X)));
+    const weightedD = Math.hypot(cx - tx, 3 * (cy - ty), cz - tz);
+    const reach = Math.max(0, 1 - weightedD / 12);
+
+    let fitness = 0;
+    let stage = 0; // 0 under-cliff, 1 approach, 2 on-stairs
+    if (!state.exploded) {
+      if (underCliff) {
+        // Negligible — do not reward wall-hugging toward the summit
+        stage = 0;
+        fitness = 0.02 * zAlign;
+      } else if (onStairs) {
+        // Continuous climb reward: height² is primary, forward + summit secondary
+        stage = 2;
+        fitness =
+          0.5 +
+          9.5 *
+            (0.75 * heightFrac * heightFrac + 0.25 * heightFrac * xAlong) *
+            (0.55 + 0.45 * reach);
+      } else {
+        // Approach foot / early ground — gives GA a gradient from 0
+        stage = 1;
+        const hop = Math.min(1, peakGain / (2 * CLIMB_STEP_RISE));
+        fitness = (0.25 * approach + 0.2 * Math.min(1, Math.max(0, cx) / 2) + 0.1 * hop) * zAlign;
+      }
+    }
 
     const raw = {
       distanceToTarget: d,
       weightedDistance: weightedD,
-      reachScore,
+      reachScore: reach * 10,
       heightFrac,
       surfaceY,
       onStairs: onStairs ? 1 : 0,
+      underCliff: underCliff ? 1 : 0,
+      stage,
       heightGain: peakGain,
-      gatePassed: gatePassed ? 1 : 0,
+      gatePassed: onStairs && heightFrac > 0.15 ? 1 : 0,
       span: state.maxSpan,
       jointError: state.maxJointError,
       exploded: state.exploded ? 1 : 0,
@@ -264,8 +298,6 @@ export const climbTask: TaskDefinition = {
     if (state.exploded) {
       return { scalarFitness: 0, behaviorDescriptor: [state.maxComHeight, d], raw };
     }
-    // Height is primary (squared); reach is a secondary bonus once on the stairs
-    const fitness = gatePassed ? 10 * heightFrac * heightFrac * (0.4 + 0.6 * (reachScore / 10)) : 0;
     return {
       scalarFitness: Math.max(0, fitness),
       behaviorDescriptor: [state.maxComHeight, d],

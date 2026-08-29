@@ -58,6 +58,9 @@ importers:
         specifier: ^0.171.0
         version: 0.171.0
     devDependencies:
+      '@cloudflare/workers-types':
+        specifier: ^4.20241218.0
+        version: 4.20260702.1
       '@sveltejs/adapter-cloudflare':
         specifier: ^5.0.0
         version: 5.1.0(@sveltejs/kit@2.70.3(@sveltejs/vite-plugin-svelte@5.1.1(svelte@5.56.10)(vite@6.4.3(@types/node@22.20.1)(tsx@4.23.12)))(svelte@5.56.10)(typescript@5.9.3)(vite@6.4.3(@types/node@22.20.1)(tsx@4.23.12)))(wrangler@3.114.17(@cloudflare/workers-types@4.20260702.1))
@@ -82,6 +85,9 @@ importers:
       vite:
         specifier: ^6.0.6
         version: 6.4.3(@types/node@22.20.1)(tsx@4.23.12)
+      wrangler:
+        specifier: ^3.99.0
+        version: 3.114.17(@cloudflare/workers-types@4.20260702.1)
 
   packages/worker:
     dependencies:
