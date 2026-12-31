@@ -11,6 +11,7 @@ import {
   rotateVec,
   worldToLocal,
 } from '../kinematics/bodyKinematics.js';
+import { motorGainsByPart, type MotorGains } from './motorGains.js';
 import type { FitnessResult, Genotype, Phenotype, SimulationFrame, SimulationState } from '../types.js';
 import {
   climbTask,
@@ -120,14 +121,12 @@ function driveHinge(
   joint: RAPIER.ImpulseJoint,
   targetAngle: number,
   targetVel: number,
-  water: boolean,
+  gains: MotorGains,
 ): void {
   if (joint.type() !== RAPIER.JointType.Revolute) return;
   const revolute = joint as RAPIER.RevoluteImpulseJoint;
   // Position + velocity feed-forward so hinges actually swing instead of locking mid-range
-  const stiffness = water ? 16 : 20;
-  const damping = water ? 2.2 : 1.6;
-  revolute.configureMotor(targetAngle, targetVel, stiffness, damping);
+  revolute.configureMotor(targetAngle, targetVel, gains.stiffness, gains.damping);
 }
 
 /** Keep hinge travel wide enough that appendages visibly articulate. */
@@ -368,6 +367,16 @@ export async function simulate(opts: SimulateOptions): Promise<FitnessResult> {
     child.joint = joint;
   }
 
+  const motorGains = motorGainsByPart(
+    opts.phenotype.bodyPlan.parts,
+    (partId) => {
+      const { body } = byPartId.get(partId)!;
+      const { x, y, z } = body.principalInertia();
+      return { mass: body.mass(), inertia: (x + y + z) / 3 };
+    },
+    water,
+  );
+
   const rootHandle = byPartId.get(opts.phenotype.bodyPlan.rootId) ?? handles[0];
   if (!rootHandle) {
     world.free();
@@ -437,7 +446,7 @@ export async function simulate(opts: SimulateOptions): Promise<FitnessResult> {
       // Map command derivative onto hinge angle velocity (rad/s)
       const cmdVel = motorVelocity(h.neurons, t);
       const targetVel = cmdVel * half;
-      driveHinge(h.joint, target, targetVel, water);
+      driveHinge(h.joint, target, targetVel, motorGains.get(h.partId)!);
     }
 
     if (water) {
