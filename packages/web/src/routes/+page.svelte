@@ -85,6 +85,10 @@
   let wakeLock: WakeLockSentinel | null = null;
   /** Latest engine checkpoint for UI merge on save. */
   let lastEngineCheckpoint: EvolutionResumeState | null = null;
+  /** Latest gallery save, shown beside the button. Names its creature because a run changes the selection. */
+  let favorite: { id: string; state: 'saving' | 'saved' | 'failed'; detail?: string } | null = null;
+  /** Creatures of this run already in the gallery. */
+  let favoritedIds = new Set<string>();
 
   $: usesLlm = setupUsesLlm($setup);
   $: llmEncodingError = setupLlmEncodingError($setup);
@@ -450,6 +454,9 @@
     archive.set(null);
     population.set([]);
     selected.set(null);
+    // Ids come from the seed, so another run can reuse them for different creatures
+    favorite = null;
+    favoritedIds = new Set();
     currentGeneration.set(0);
     ratings.set({});
     awaitingHuman.set(false);
@@ -635,34 +642,37 @@
   }
 
   async function favoriteSelected() {
-    if (!$selected) return;
+    const creature = $selected;
+    if (!creature || favorite?.state === 'saving') return;
+    const id = creature.genotype.id;
+    if (favoritedIds.has(id)) return;
+    const saved = favoritedIds;
+    favorite = { id, state: 'saving' };
+    let next: NonNullable<typeof favorite>;
     try {
-      const genotype = {
-        ...$selected.genotype,
-        metadata: { ...$selected.genotype.metadata },
-      };
       const res = await fetch(`${$setup.llmBaseUrl}/api/gallery`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({
           runId: $cloudRunId ?? 'local',
-          genotypeId: $selected.genotype.id,
-          name: `gen-${$currentGeneration}-${$selected.genotype.id.slice(0, 6)}`,
-          fitness: $selected.fitness.scalarFitness,
-          encoding: $selected.genotype.encoding,
+          genotypeId: id,
+          name: `gen-${$currentGeneration}-${id.slice(0, 6)}`,
+          fitness: creature.fitness.scalarFitness,
+          encoding: creature.genotype.encoding,
           taskId: lastTaskId,
-          genotype,
+          genotype: creature.genotype,
         }),
       });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      statusMessage.set(
-        $running
-          ? `Favorited ${$selected.genotype.id.slice(0, 8)} — run still in progress`
-          : `Favorited ${$selected.genotype.id.slice(0, 8)} to gallery`,
-      );
+      next = res.ok
+        ? { id, state: 'saved' }
+        : { id, state: 'failed', detail: `The worker answered with HTTP ${res.status}.` };
     } catch {
-      statusMessage.set('Gallery save failed (is the worker running?)');
+      next = { id, state: 'failed', detail: `Cannot reach the worker at ${$setup.llmBaseUrl}.` };
     }
+    // A new run started meanwhile: this result is about a creature no longer on the page
+    if (saved !== favoritedIds) return;
+    if (next.state === 'saved') favoritedIds = new Set(favoritedIds).add(id);
+    favorite = next;
   }
 
   onDestroy(() => {
@@ -962,10 +972,27 @@
           null,
           2,
         )}</pre>
-      <button type="button" onclick={favoriteSelected}>Favorite to gallery</button>
+      <button
+        type="button"
+        onclick={favoriteSelected}
+        disabled={favorite?.state === 'saving' || favoritedIds.has($selected.genotype.id)}
+      >
+        {favoritedIds.has($selected.genotype.id) ? 'In gallery' : 'Favorite to gallery'}
+      </button>
     {:else}
       <p class="muted">Select a creature from the population.</p>
     {/if}
+    <div class="favorite-note" class:failed={favorite?.state === 'failed'} role="status">
+      {#if favorite?.state === 'saving'}
+        Saving {favorite.id.slice(0, 8)}…
+      {:else if favorite?.state === 'saved'}
+        <!-- New tab: leaving this page would interrupt a run -->
+        Saved {favorite.id.slice(0, 8)}. <a href="/gallery" target="_blank" rel="noopener">Open gallery</a>
+      {:else if favorite}
+        Could not save {favorite.id.slice(0, 8)}. {favorite.detail}
+        If it is not running, start it with <code>pnpm dev:worker</code>, then try again.
+      {/if}
+    </div>
 
     <h3>LLM reasoning</h3>
     <ul class="reason">
@@ -1209,6 +1236,21 @@
   }
   .muted {
     color: var(--muted);
+  }
+  .favorite-note {
+    font-size: 0.85rem;
+    line-height: 1.4;
+    overflow-wrap: anywhere;
+  }
+  .favorite-note:not(:empty) {
+    margin-top: 0.5rem;
+  }
+  .favorite-note.failed {
+    color: var(--danger);
+  }
+  .favorite-note code {
+    font-family: var(--font-mono);
+    font-size: 0.9em;
   }
   .meta {
     font-size: 0.85rem;
