@@ -94,8 +94,9 @@ describe('rapier simulation', () => {
     await initRapier();
     const g = createSeedDirectGraph(createRng(42));
     const result = await evaluateGenotype(g, 'walk', { maxSteps: 180 });
-    // Relative angvel across hinges should be clearly non-trivial
-    expect(result.raw?.meanHingeExcursion ?? 0).toBeGreaterThan(0.35);
+    // Relative angvel across hinges should be clearly non-trivial. (Feet are loaded from the
+    // first step now; the old 0.35 included limbs flailing freely during the starting drop.)
+    expect(result.raw?.meanHingeExcursion ?? 0).toBeGreaterThan(0.25);
     expect(result.raw?.limbCount ?? 0).toBeGreaterThanOrEqual(2);
   }, 30_000);
 

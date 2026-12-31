@@ -220,6 +220,18 @@ describe('climbTask scoring', () => {
     expect(climber.scalarFitness).toBeGreaterThan(1);
   });
 
+  it('does not pay tall bodies for standing on the first step', () => {
+    const onFirstStep = (standingHeight: number) =>
+      climbTask.score(
+        baseState({
+          initialComPosition: [0, standingHeight, 0],
+          comPosition: [CLIMB_STAIRS_START_X + 0.1, standingHeight + 0.12, 0],
+          maxComHeight: standingHeight + 0.12,
+        }),
+      ).scalarFitness;
+    expect(onFirstStep(1.0) - onFirstStep(0.3)).toBeLessThan(0.1);
+  });
+
   it('scores summit arrival highest', () => {
     const summit = climbTask.score(
       baseState({

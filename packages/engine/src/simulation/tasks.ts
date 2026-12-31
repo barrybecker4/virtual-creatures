@@ -25,6 +25,8 @@ export interface TaskDefinition {
   score: (state: SimulationState) => TaskScore;
   /** Optional Rapier world extras (stairs, obstacles). Receives RAPIER.World. */
   setupWorld?: (world: unknown) => void;
+  /** Creatures start with every part behind this world X (keeps them clear of obstacles). */
+  spawnMaxX?: number;
 }
 
 export const walkTask: TaskDefinition = {
@@ -116,7 +118,7 @@ export const walkTask: TaskDefinition = {
 
 export const jumpTask: TaskDefinition = {
   id: 'jump',
-  description: 'Maximize peak height of the creature center of mass',
+  description: 'Maximize how far the center of mass rises above its standing start',
   environment: 'land',
   behaviorSpace: {
     binsPerDim: 10,
@@ -129,6 +131,7 @@ export const jumpTask: TaskDefinition = {
     const peak = Math.max(0, state.maxComHeight - state.initialComPosition[1]);
     const raw = {
       maxHeight: state.maxComHeight,
+      heightGain: peak,
       pathLength: state.comPathLength,
       span: state.maxSpan,
       jointError: state.maxJointError,
@@ -139,7 +142,7 @@ export const jumpTask: TaskDefinition = {
     }
     return {
       scalarFitness: peak,
-      behaviorDescriptor: [state.maxComHeight, state.comPathLength],
+      behaviorDescriptor: [peak, state.comPathLength],
       raw,
     };
   },
@@ -215,6 +218,7 @@ export function climbSurfaceY(x: number): number {
 
 export const climbTask: TaskDefinition = {
   id: 'climb',
+  spawnMaxX: CLIMB_STAIRS_START_X - 0.05,
   description:
     'Climb the staircase — shaped fitness (approach → height on treads → summit); height dominates once on stairs',
   environment: 'land',
@@ -241,11 +245,14 @@ export const climbTask: TaskDefinition = {
     // High-x / low-y = walking beside the stair wall
     const underCliff = cx >= CLIMB_STAIRS_START_X && cy < surfaceY - 0.15;
 
-    // Absolute elevation toward summit (not relative to spawn — spawn COM is already ~1.15)
+    // Height climbed, as a share of the staircase: the step under the body or its rise above
+    // the standing start, whichever is greater. Absolute COM height would pay tall bodies for
+    // standing on the first step; rise alone would ignore bodies that climb lying down.
     const peakGain = Math.max(0, state.maxComHeight - initialY);
+    const climbed = onStairs ? Math.max(surfaceY, cy - initialY) : 0;
     const heightFrac = Math.min(
       1,
-      Math.max(0, (0.35 * state.maxComHeight + 0.65 * cy) / Math.max(0.5, ty)),
+      (0.35 * Math.max(climbed, peakGain) + 0.65 * climbed) / CLIMB_SUMMIT_Y,
     );
 
     const xAlong = Math.min(

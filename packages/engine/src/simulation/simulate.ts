@@ -12,6 +12,7 @@ import {
   worldToLocal,
 } from '../kinematics/bodyKinematics.js';
 import { motorGainsByPart, type MotorGains } from './motorGains.js';
+import { standOnGround } from './spawn.js';
 import type { FitnessResult, Genotype, Phenotype, SimulationFrame, SimulationState } from '../types.js';
 import {
   climbTask,
@@ -281,13 +282,18 @@ export async function simulate(opts: SimulateOptions): Promise<FitnessResult> {
   );
   opts.task.setupWorld?.(world);
 
+  const { rootId } = opts.phenotype.bodyPlan;
+  const parts = water
+    ? opts.phenotype.bodyPlan.parts
+    : standOnGround(opts.phenotype.bodyPlan.parts, opts.task.spawnMaxX);
+
   // Rapier joints take one axis in both bodies' local frames and hold those frames
   // aligned, so differently rotated bodies would snap together on the first step.
   // Every body therefore starts unrotated and its collider carries the part rotation.
   const handles: BodyHandle[] = [];
   const byPartId = new Map<string, BodyHandle>();
 
-  for (const part of opts.phenotype.bodyPlan.parts) {
+  for (const part of parts) {
     // High ang damping made every assembly look like a glued rigid blob
     const linDamp = water ? 0.12 : 0.18;
     const angDamp = water ? 0.28 : 0.35;
@@ -320,10 +326,10 @@ export async function simulate(opts: SimulateOptions): Promise<FitnessResult> {
     byPartId.set(part.id, handle);
   }
 
-  for (const part of opts.phenotype.bodyPlan.parts) {
+  for (const part of parts) {
     if (!part.parentId || !part.joint) continue;
     const child = byPartId.get(part.id);
-    const parentPart = opts.phenotype.bodyPlan.parts.find((p) => p.id === part.parentId);
+    const parentPart = parts.find((p) => p.id === part.parentId);
     const parent = byPartId.get(part.parentId);
     if (!child || !parent || !parentPart) continue;
 
@@ -368,7 +374,7 @@ export async function simulate(opts: SimulateOptions): Promise<FitnessResult> {
   }
 
   const motorGains = motorGainsByPart(
-    opts.phenotype.bodyPlan.parts,
+    parts,
     (partId) => {
       const { body } = byPartId.get(partId)!;
       const { x, y, z } = body.principalInertia();
@@ -377,7 +383,7 @@ export async function simulate(opts: SimulateOptions): Promise<FitnessResult> {
     water,
   );
 
-  const rootHandle = byPartId.get(opts.phenotype.bodyPlan.rootId) ?? handles[0];
+  const rootHandle = byPartId.get(rootId) ?? handles[0];
   if (!rootHandle) {
     world.free();
     return {

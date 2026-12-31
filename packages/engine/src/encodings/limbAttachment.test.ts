@@ -94,7 +94,7 @@ describe('limb attachment', () => {
     const { parts } = phenotype.bodyPlan;
     const result = await simulate({
       phenotype,
-      task: getTask('walk'),
+      task: getTask('swim'), // mid-water start: land creatures touch the ground within a few steps
       genotypeId: genotype.id,
       maxSteps: 5,
       recordReplay: true,
