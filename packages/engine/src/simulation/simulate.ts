@@ -89,7 +89,7 @@ function partWorldRotation(h: BodyHandle): Quat {
  * pointing along each body axis. Thin fins/paddles therefore make thrust
  * when they slap water face-on, and slip when they slice edge-on.
  */
-function applyHydrodynamicDrag(h: BodyHandle, submerged: number): void {
+function applyHydrodynamicDrag(h: BodyHandle, submerged: number, dt: number): void {
   if (submerged <= 0) return;
   const { body, dimensions: dims } = h;
   const q = partWorldRotation(h);
@@ -102,21 +102,24 @@ function applyHydrodynamicDrag(h: BodyHandle, submerged: number): void {
     dims[0] * dims[2],
     dims[0] * dims[1],
   ];
+  // Drag at the end of the step rather than its start. Taken at the start, one step's drag on a
+  // light fin can exceed what stops it dead, flinging it backwards: free thrust from nowhere.
   const k = 6 * submerged;
-  const fLocal: [number, number, number] = [
-    -k * area[0] * vLocal[0] * Math.abs(vLocal[0]),
-    -k * area[1] * vLocal[1] * Math.abs(vLocal[1]),
-    -k * area[2] * vLocal[2] * Math.abs(vLocal[2]),
-  ];
-  const fWorld = localToWorld(q, fLocal);
+  const mass = Math.max(1e-6, body.mass());
+  const drag = (axis: 0 | 1 | 2) => {
+    const c = k * area[axis] * Math.abs(vLocal[axis]);
+    return (-c * vLocal[axis]) / (1 + (c * dt) / mass);
+  };
+  const fWorld = localToWorld(q, [drag(0), drag(1), drag(2)]);
   body.addForce({ x: fWorld[0], y: fWorld[1], z: fWorld[2] }, true);
 
   const kSpin = 0.35 * submerged;
-  const tauLocal: [number, number, number] = [
-    -kSpin * area[0] * wLocal[0] * Math.abs(wLocal[0]),
-    -kSpin * area[1] * wLocal[1] * Math.abs(wLocal[1]),
-    -kSpin * area[2] * wLocal[2] * Math.abs(wLocal[2]),
-  ];
+  const spinDrag = (axis: 0 | 1 | 2) => {
+    const c = kSpin * area[axis] * Math.abs(wLocal[axis]);
+    const inertia = (mass / 12) * (dims[0] ** 2 + dims[1] ** 2 + dims[2] ** 2 - dims[axis] ** 2);
+    return (-c * wLocal[axis]) / (1 + (c * dt) / Math.max(1e-9, inertia));
+  };
+  const tauLocal: [number, number, number] = [spinDrag(0), spinDrag(1), spinDrag(2)];
   const tauWorld = localToWorld(q, tauLocal);
   body.addTorque({ x: tauWorld[0], y: tauWorld[1], z: tauWorld[2] }, true);
 }
@@ -274,12 +277,19 @@ export async function simulate(opts: SimulateOptions): Promise<FitnessResult> {
 
   const world = new RAPIER.World({ x: 0, y: -9.81, z: 0 });
   world.timestep = dt;
-  // Heavier settings were about 3x slower and blew creatures up more often, not less
-  world.numSolverIterations = 6;
-  world.numInternalPgsIterations = 1;
+  // Joints that have not settled within a step push the body along like a hidden motor, and
+  // evolution finds it: with lighter settings a "26 m" swimmer really covered 1 m, and walkers
+  // went about 2.5 times too far. These are the cheapest settings close to a 240 Hz simulation;
+  // on land, more passes blew creatures up more often.
+  world.numSolverIterations = water ? 24 : 6;
+  world.numInternalPgsIterations = water ? 1 : 4;
 
   // Thick enough that a part at the 10 m/s speed limit cannot step through it (no CCD)
   const groundHalf = 0.5;
+  // Speed limits keep land contacts stable, but cutting one part's speed is a push from nowhere.
+  // Water needs no such help, so there they only catch runaways.
+  const maxSpeed = water ? 40 : 10;
+  const maxSpin = water ? 80 : 16;
   const groundTop = water ? -5.95 : 0;
   const ground = world.createRigidBody(RAPIER.RigidBodyDesc.fixed().setTranslation(0, groundTop - groundHalf, 0));
   world.createCollider(
@@ -475,7 +485,7 @@ export async function simulate(opts: SimulateOptions): Promise<FitnessResult> {
         const submerged = Math.max(0, Math.min(1, (depth + 0.4) / 0.8));
         if (submerged > 0) {
           h.body.addForce({ x: 0, y: 9.81 * mass * submerged, z: 0 }, true);
-          applyHydrodynamicDrag(h, submerged);
+          applyHydrodynamicDrag(h, submerged, dt);
         }
         // Soft restoring force so they stay in the water column instead of launching out
         const targetY = 1.05;
@@ -489,15 +499,15 @@ export async function simulate(opts: SimulateOptions): Promise<FitnessResult> {
     for (const h of handles) {
       const v = h.body.linvel();
       const sp = Math.hypot(v.x, v.y, v.z);
-      if (sp > 10) {
-        const s = 10 / sp;
+      if (sp > maxSpeed) {
+        const s = maxSpeed / sp;
         h.body.setLinvel({ x: v.x * s, y: v.y * s, z: v.z * s }, true);
-        if (sp > 22) extremeAfterClamp = true;
       }
+      if (sp > 22) extremeAfterClamp = true;
       const w = h.body.angvel();
       const wsp = Math.hypot(w.x, w.y, w.z);
-      if (wsp > 16) {
-        const s = 16 / wsp;
+      if (wsp > maxSpin) {
+        const s = maxSpin / wsp;
         h.body.setAngvel({ x: w.x * s, y: w.y * s, z: w.z * s }, true);
       }
     }
