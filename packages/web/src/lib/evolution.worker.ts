@@ -11,13 +11,13 @@ import { createBrowserEvaluator } from './browserEvaluator';
 export type WorkerIn =
   | {
       type: 'start';
-      config: Omit<RunConfig, 'onGeneration' | 'onAwaitHuman' | 'onCheckpoint' | 'evaluator'>;
+      config: Omit<RunConfig, 'onGeneration' | 'onAwaitHuman' | 'onCheckpoint' | 'onProgress' | 'evaluator'>;
     }
   | {
       type: 'resume';
       config: Omit<
         RunConfig,
-        'onGeneration' | 'onAwaitHuman' | 'onCheckpoint' | 'evaluator' | 'resumeFrom'
+        'onGeneration' | 'onAwaitHuman' | 'onCheckpoint' | 'onProgress' | 'evaluator' | 'resumeFrom'
       >;
       resumeFrom: EvolutionResumeState;
     }
@@ -42,6 +42,7 @@ export type WorkerOut =
       state: EvolutionResumeState;
     }
   | { type: 'await-ratings'; generation: number }
+  | { type: 'progress'; generation: number; done: number; total: number }
   | { type: 'done'; best: ScoredGenotype; population: ScoredGenotype[] }
   | { type: 'error'; message: string }
   | { type: 'status'; message: string };
@@ -87,6 +88,7 @@ self.onmessage = async (ev: MessageEvent<WorkerIn>) => {
       resumeFrom,
       evaluator,
       recordBestReplay: true,
+      onProgress: (progress) => post({ type: 'progress', ...progress }),
       onCheckpoint: async (state) => {
         if (abort || run !== activeRun) return;
         post({ type: 'checkpoint', state });

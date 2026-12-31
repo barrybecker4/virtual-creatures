@@ -17,6 +17,7 @@ TypeScript system inspired by Karl Sims' *Evolving Virtual Creatures* (1994), wi
 pnpm install
 pnpm test                 # engine unit + physics tests
 pnpm engine:run           # headless evolution CLI
+pnpm engine:run -- --task swim --learning-tries 8   # practice runs per new creature, 0 = off
 pnpm engine:run -- --encoding cppn --mutation random --generations 6
 pnpm eval                 # strategy comparison harness (Phase 8)
 pnpm eval -- --skip-llm --reps 2 --generations 6
@@ -37,7 +38,9 @@ pnpm dev                         # or from repo root: pnpm dev:worker
 
 The worker must be running (`pnpm dev:worker`, port **8791**) with `ANTHROPIC_API_KEY` in `packages/worker/.dev.vars`. Restart the worker after editing `.dev.vars`. The UI blocks LLM-guided / scheduled runs when the key is missing — there is no silent fallback to random mutation.
 
-**Elites pool:** finished runs auto-save their best creature to D1. On the Run page, the **Elite seed** slider (default 50%) mixes that pool into generation 0 so you do not always cold-start. Manage the collection at `/elites` (view / delete / clear / play). Requires the worker + migrations above.
+**Elites pool:** finished runs auto-save their best creature to D1. On the Run page, the **Elite seed** slider (default 0%) mixes that pool into generation 0 so you do not always cold-start. Manage the collection at `/elites` (view / delete / clear / play). Requires the worker + migrations above.
+
+**Learning tries:** before a new creature is judged, it gets this many practice runs (default 8) to tune how it moves on a fixed body. What it learns is inherited, and creatures compete with others whose bodies are of similar age. CPPN creatures skip practice, because one network grows both their body and their movement.
 
 **Gallery / Elites playback:** favoriting stores the full genotype + task so `/gallery` and `/elites` can re-simulate and animate any saved creature. Re-run `pnpm db:migrate:local` after pulling (includes gallery `genotype_json` / `task_id` columns). Legacy gallery rows without a genotype must be re-favorited to play.
 

@@ -1,5 +1,6 @@
 import { env } from '$env/dynamic/public';
 import { writable } from 'svelte/store';
+import { DEFAULT_LEARNING_TRIES } from '@vc/engine';
 import type { FitnessResult, Genotype, ScoredGenotype, SimulationFrame, ArchiveSnapshot } from '@vc/engine';
 
 const defaultLlmBaseUrl = env.PUBLIC_LLM_BASE_URL?.replace(/\/$/, '') || 'http://127.0.0.1:8791';
@@ -13,6 +14,8 @@ export interface RunSetup {
   algorithm: 'generational' | 'map-elites';
   populationSize: number;
   generations: number;
+  /** Practice runs each new creature gets before it is judged (0 = off). */
+  learningTries: number;
   seed: number;
   llmBaseUrl: string;
   interactive: boolean;
@@ -49,6 +52,7 @@ export const setup = writable<RunSetup>({
   algorithm: 'generational',
   populationSize: 24,
   generations: 8,
+  learningTries: DEFAULT_LEARNING_TRIES,
   seed: 42,
   llmBaseUrl: defaultLlmBaseUrl,
   interactive: false,

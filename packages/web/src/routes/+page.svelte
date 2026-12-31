@@ -39,7 +39,7 @@
     saveRunCheckpoint,
     type RunCheckpoint,
   } from '$lib/runCheckpoint';
-  import type { EvolutionResumeState } from '@vc/engine';
+  import type { EvolutionResumeState, LearningRecord } from '@vc/engine';
 
   const tips = {
     task: 'Fitness objective. Walk/swim maximize distance; jump maximizes height; reach scores proximity to a target; climb reaches a summit atop stairs (with an elevation gate).',
@@ -55,6 +55,8 @@
       'Search strategy. Generational GA replaces the whole population each gen. MAP-Elites keeps a grid of elites across behavior niches.',
     population: 'Creatures evaluated per generation (4–64). Larger pops explore more but run slower.',
     generations: 'How many generations to evolve before stopping (1–100).',
+    learning:
+      'Practice runs each new creature gets to tune how it moves before it is judged. The body stays the same, and its young inherit what it learned. Bodies that stay far behind their parent stop early. More tries make each generation slower. 0 = off.',
     seed: 'RNG seed for reproducibility. Same seed + settings yields the same initial population and random decisions.',
     eliteSeed:
       'Fraction of generation 0 taken from the saved elites pool (same task + encoding). 0% = cold start; 100% = only prior elites (with replacement if the pool is small). Manage elites on the Elites page.',
@@ -183,6 +185,7 @@
         algorithm: cfg.algorithm,
         populationSize: cfg.populationSize,
         generations: cfg.generations,
+        learningTries: cfg.learningTries,
         seed: cfg.seed,
         llmBaseUrl: cfg.llmBaseUrl,
         interactive: cfg.interactive,
@@ -204,7 +207,7 @@
   }
 
   function applyCheckpointToUi(cp: RunCheckpoint) {
-    setup.set({ ...$setup, ...cp.config, humanBlend: $setup.humanBlend });
+    setup.set({ ...$setup, learningTries: 0, ...cp.config, humanBlend: $setup.humanBlend });
     fitnessHistory.set(cp.ui.fitnessHistory);
     reasoningLog.set(cp.ui.reasoningLog);
     currentGeneration.set(cp.ui.currentGeneration);
@@ -273,6 +276,9 @@
       if (seq !== runSeq) return;
       if (msg.type === 'status') {
         statusMessage.set(msg.message);
+      } else if (msg.type === 'progress') {
+        const doing = clampTries($setup.learningTries) > 0 && lastEncoding !== 'cppn' ? 'practising' : 'testing';
+        statusMessage.set(`Generation ${msg.generation} — ${doing} ${msg.done}/${msg.total}`);
       } else if (msg.type === 'checkpoint') {
         void persistCheckpoint(msg.state);
       } else if (msg.type === 'generation') {
@@ -349,12 +355,17 @@
     };
   }
 
+  function clampTries(tries: number) {
+    return Math.max(0, Math.min(50, Math.round(Number(tries) || 0)));
+  }
+
   function buildWorkerConfig(cfg: RunSetup, seedElites: Genotype[] = []) {
     return {
       taskId: cfg.taskId,
       encoding: cfg.encoding,
       populationSize: Math.max(4, Math.min(64, Number(cfg.populationSize) || 10)),
       generations: Math.max(1, Math.min(100, Number(cfg.generations) || 8)),
+      learningTries: clampTries(cfg.learningTries),
       seed: Number(cfg.seed) || 0,
       mutation: cfg.mutation,
       crossover: cfg.crossover,
@@ -409,7 +420,7 @@
 
     const msg: WorkerIn = {
       type: 'resume',
-      config: buildWorkerConfig({ ...$setup, ...cp.config }),
+      config: buildWorkerConfig({ ...$setup, learningTries: 0, ...cp.config }),
       resumeFrom: cp.engine,
     };
     worker.postMessage(msg);
@@ -668,6 +679,8 @@
     }
   });
 
+  $: selectedLearning = $selected?.genotype.metadata?.learning as LearningRecord | undefined;
+
   $: rankedPopulation = [...$population].sort(
     (a, b) => b.fitness.scalarFitness - a.fitness.scalarFitness,
   );
@@ -798,6 +811,21 @@
         />
       </label>
     </Tip>
+    <Tip text={tips.learning}>
+      <label>
+        Learning tries
+        <input
+          type="number"
+          min="0"
+          max="50"
+          bind:value={$setup.learningTries}
+          disabled={$running || $setup.encoding === 'cppn'}
+        />
+      </label>
+    </Tip>
+    {#if $setup.encoding === 'cppn'}
+      <p class="note">CPPN creatures can't practise: one network grows both body and movement, so tuning one would change the other.</p>
+    {/if}
     <Tip text={tips.seed}>
       <label>
         Seed
@@ -916,6 +944,12 @@
         <strong>{$selected.genotype.encoding}</strong>
         · fitness {$selected.fitness.scalarFitness.toFixed(4)}
       </p>
+      {#if selectedLearning}
+        <p class="meta">
+          Practice: {selectedLearning.before.toFixed(3)} → {selectedLearning.after.toFixed(3)}
+          in {selectedLearning.tries} tries
+        </p>
+      {/if}
       <pre class="json">{JSON.stringify(
           {
             id: $selected.genotype.id,
@@ -959,6 +993,13 @@
     border: 1px solid color-mix(in srgb, var(--danger) 55%, var(--line));
     border-radius: 10px;
     background: color-mix(in srgb, var(--danger) 14%, var(--bg0));
+  }
+
+  .note {
+    margin: 0 0 0.75rem;
+    font-size: 0.85rem;
+    line-height: 1.4;
+    color: var(--muted);
   }
 
   .resume-banner {

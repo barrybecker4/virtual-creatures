@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { availableParallelism } from 'node:os';
 import { inProcessEvaluator } from '../evolution/evaluator.js';
-import { runEvolution } from '../evolution/runner.js';
+import { DEFAULT_LEARNING_TRIES, runEvolution } from '../evolution/runner.js';
 import { createNodeEvaluator } from './nodeEvaluator.js';
 
 function arg(name: string, fallback?: string): string | undefined {
@@ -15,6 +15,7 @@ async function main() {
   const population = Number(arg('population', '12'));
   const workers = Number(arg('workers', String(availableParallelism() - 1)));
   const seed = Number(arg('seed', '42'));
+  const learningTries = Number(arg('learning-tries', String(DEFAULT_LEARNING_TRIES)));
   const taskId = arg('task', 'walk')!;
   const encoding = (arg('encoding', 'direct-graph') ?? 'direct-graph') as
     | 'direct-graph'
@@ -31,7 +32,7 @@ async function main() {
     | 'novelty';
 
   console.log(
-    `Running evolution: task=${taskId} encoding=${encoding} pop=${population} gens=${generations} seed=${seed} mutation=${mutation} selection=${selection}`,
+    `Running evolution: task=${taskId} encoding=${encoding} pop=${population} gens=${generations} seed=${seed} mutation=${mutation} selection=${selection} learning-tries=${learningTries}`,
   );
 
   const evaluator = workers > 1 ? createNodeEvaluator(workers) : inProcessEvaluator;
@@ -46,6 +47,7 @@ async function main() {
     selection,
     algorithm,
     evaluator,
+    learningTries,
     recordBestReplay: false,
     onGeneration: ({ generation, best, population: pop }) => {
       const mean =

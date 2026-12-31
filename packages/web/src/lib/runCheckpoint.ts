@@ -6,7 +6,7 @@ const DB_VERSION = 1;
 const STORE = 'checkpoint';
 const KEY = 'active';
 /** Raise when scores change meaning, so an old run cannot resume with stale fitness. */
-export const CHECKPOINT_VERSION = 2;
+export const CHECKPOINT_VERSION = 3;
 
 export interface UiCheckpoint {
   fitnessHistory: GenerationSnapshot[];
@@ -32,6 +32,8 @@ export interface RunCheckpoint {
     algorithm: RunSetup['algorithm'];
     populationSize: number;
     generations: number;
+    /** Missing in runs saved before creatures could practise. */
+    learningTries?: number;
     seed: number;
     llmBaseUrl: string;
     interactive: boolean;
