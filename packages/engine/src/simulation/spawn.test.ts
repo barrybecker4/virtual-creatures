@@ -94,4 +94,13 @@ describe('land starts', () => {
     const result = await evaluateGenotype(g, 'jump', { maxSteps: 240 });
     expect(result.scalarFitness).toBeLessThan(0.05);
   }, 30_000);
+
+  it('keeps every part of mutated bodies above the ground', async () => {
+    for (const g of await mutants(12)) {
+      const { replay } = await evaluateGenotype(g, 'walk', { maxSteps: 240, recordReplay: true });
+      for (const frame of replay!) {
+        for (const p of frame.parts) expect(p.position[1]).toBeGreaterThan(-0.02);
+      }
+    }
+  }, 30_000);
 });

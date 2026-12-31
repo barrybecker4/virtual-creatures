@@ -23,7 +23,6 @@ self.onmessage = async (ev: MessageEvent<PlaybackIn>) => {
   try {
     const result = await evaluateGenotype(msg.genotype, msg.taskId, {
       recordReplay: true,
-      maxSteps: 600,
     });
     const out: PlaybackOut = {
       type: 'replay',

@@ -271,13 +271,16 @@ export async function simulate(opts: SimulateOptions): Promise<FitnessResult> {
 
   const world = new RAPIER.World({ x: 0, y: -9.81, z: 0 });
   world.timestep = dt;
-  world.numSolverIterations = 16;
-  world.numInternalPgsIterations = 2;
+  // Heavier settings were about 3x slower and blew creatures up more often, not less
+  world.numSolverIterations = 6;
+  world.numInternalPgsIterations = 1;
 
-  const groundY = water ? -6 : -0.05;
-  const ground = world.createRigidBody(RAPIER.RigidBodyDesc.fixed().setTranslation(0, groundY, 0));
+  // Thick enough that a part at the 10 m/s speed limit cannot step through it (no CCD)
+  const groundHalf = 0.5;
+  const groundTop = water ? -5.95 : 0;
+  const ground = world.createRigidBody(RAPIER.RigidBodyDesc.fixed().setTranslation(0, groundTop - groundHalf, 0));
   world.createCollider(
-    RAPIER.ColliderDesc.cuboid(40, 0.05, 40).setFriction(water ? 0.2 : 0.95).setRestitution(0),
+    RAPIER.ColliderDesc.cuboid(40, groundHalf, 40).setFriction(water ? 0.2 : 0.95).setRestitution(0),
     ground,
   );
   opts.task.setupWorld?.(world);
@@ -301,9 +304,7 @@ export async function simulate(opts: SimulateOptions): Promise<FitnessResult> {
       .setTranslation(...part.position)
       .setCanSleep(false)
       .setLinearDamping(linDamp)
-      .setAngularDamping(angDamp)
-      .setCcdEnabled(true)
-      .setAdditionalSolverIterations(8);
+      .setAngularDamping(angDamp);
 
     const body = world.createRigidBody(desc);
     const col = createColliderDesc(part.shape, part.dimensions, water ? 35 : 1.0);
@@ -311,7 +312,6 @@ export async function simulate(opts: SimulateOptions): Promise<FitnessResult> {
     const [rx, ry, rz, rw] = part.rotation;
     col.setRotation({ x: rx, y: ry, z: rz, w: rw });
     world.createCollider(col, body);
-    body.setAdditionalSolverIterations(8);
 
     const handle: BodyHandle = {
       partId: part.id,
