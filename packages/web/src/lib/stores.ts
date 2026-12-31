@@ -53,7 +53,8 @@ export const setup = writable<RunSetup>({
   llmBaseUrl: defaultLlmBaseUrl,
   interactive: false,
   humanBlend: 1,
-  eliteFraction: 0.5,
+  // Cold start: creatures saved before the physics fixes were bred for a different simulator
+  eliteFraction: 0,
 });
 
 export const running = writable(false);

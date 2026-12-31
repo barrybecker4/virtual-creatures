@@ -56,7 +56,7 @@ export const walkTask: TaskDefinition = {
   behaviorSpace: {
     binsPerDim: 10,
     axes: [
-      { name: 'Distance', range: [0, 12] },
+      { name: 'Distance', range: [0, 8] },
       { name: 'Limb count', range: [0, 20] },
     ],
   },
@@ -148,7 +148,7 @@ export const jumpTask: TaskDefinition = {
   behaviorSpace: {
     binsPerDim: 10,
     axes: [
-      { name: 'Peak height', range: [0, 4] },
+      { name: 'Height gained', range: [0, 1.5] },
       { name: 'Path length', range: [0, 25] },
     ],
   },
@@ -180,8 +180,8 @@ export const reachTask: TaskDefinition = {
   behaviorSpace: {
     binsPerDim: 10,
     axes: [
-      { name: 'Dist. to target', range: [0, 8] },
-      { name: 'Peak height', range: [0, 3] },
+      { name: 'Dist. to target', range: [0, 5] },
+      { name: 'Peak height', range: [0, 1.5] },
     ],
   },
   score: (state) => {
@@ -250,8 +250,8 @@ export const climbTask: TaskDefinition = {
   behaviorSpace: {
     binsPerDim: 10,
     axes: [
-      { name: 'Peak height', range: [0, 4] },
-      { name: 'Dist. to target', range: [0, 12] },
+      { name: 'Peak height', range: [0, 2] },
+      { name: 'Dist. to target', range: [0, 8] },
     ],
   },
   score: (state) => {
@@ -346,7 +346,7 @@ export const swimTask: TaskDefinition = {
   behaviorSpace: {
     binsPerDim: 10,
     axes: [
-      { name: 'Distance', range: [0, 18] },
+      { name: 'Distance', range: [0, 8] },
       { name: 'Depth (y)', range: [0, 2.5] },
     ],
   },

@@ -119,13 +119,13 @@ function pairwiseDiversity(genotypes: Genotype[]): number {
 function defaultThreshold(taskId: string): number {
   switch (taskId) {
     case 'swim':
-      return 8;
+      return 3;
     case 'jump':
       return 0.8;
     case 'reach':
-      return 6;
+      return 8.5;
     case 'climb':
-      return 5;
+      return 1;
     default:
       return 2.0;
   }

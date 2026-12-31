@@ -35,6 +35,7 @@
     checkpointIsResumable,
     clearRunCheckpoint,
     loadRunCheckpoint,
+    CHECKPOINT_VERSION,
     saveRunCheckpoint,
     type RunCheckpoint,
   } from '$lib/runCheckpoint';
@@ -169,7 +170,7 @@
     lastEngineCheckpoint = engine;
     const cfg = $setup;
     const cp: RunCheckpoint = {
-      version: 1,
+      version: CHECKPOINT_VERSION,
       savedAt: new Date().toISOString(),
       engine,
       generations: cfg.generations,

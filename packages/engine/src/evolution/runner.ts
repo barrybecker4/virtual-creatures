@@ -174,12 +174,15 @@ export async function evaluatePopulation(
 function cloneEliteSeed(elite: Genotype, rng: () => number): Genotype {
   const clone = structuredClone(elite);
   const originalId = elite.id;
+  // Scores the elite earned earlier may come from different physics: make it prove itself again
+  const { parentFitness: _p, lineageBest: _b, lineagePeakFitness: _k, elitePreserved: _e, ...meta } =
+    clone.metadata ?? {};
   return {
     ...clone,
     id: uuid(rng),
     generation: 0,
     parentIds: [originalId],
-    metadata: { ...clone.metadata, seededFromElite: true },
+    metadata: { ...meta, seededFromElite: true },
   };
 }
 

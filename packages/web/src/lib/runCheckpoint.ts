@@ -5,6 +5,8 @@ const DB_NAME = 'vc-run-checkpoint';
 const DB_VERSION = 1;
 const STORE = 'checkpoint';
 const KEY = 'active';
+/** Raise when scores change meaning, so an old run cannot resume with stale fitness. */
+export const CHECKPOINT_VERSION = 2;
 
 export interface UiCheckpoint {
   fitnessHistory: GenerationSnapshot[];
@@ -15,7 +17,7 @@ export interface UiCheckpoint {
 }
 
 export interface RunCheckpoint {
-  version: 1;
+  version: typeof CHECKPOINT_VERSION;
   savedAt: string;
   engine: EvolutionResumeState;
   ui: UiCheckpoint;
@@ -71,7 +73,7 @@ export async function loadRunCheckpoint(): Promise<RunCheckpoint | null> {
     req.onerror = () => reject(req.error ?? new Error('checkpoint load failed'));
   });
   db.close();
-  if (!result || result.version !== 1) return null;
+  if (!result || result.version !== CHECKPOINT_VERSION) return null;
   return result;
 }
 

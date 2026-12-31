@@ -60,15 +60,20 @@ function lineageFitnessHint(genotype: Genotype, ctx: EvolutionContext): number {
   return best;
 }
 
+/**
+ * Score above which a lineage is good enough to stop amputating it. Set to roughly what
+ * strong creatures reach within 10-20 generations.
+ */
 function fitnessProtectThreshold(taskId: string | undefined): number {
   switch (taskId) {
     case 'swim':
-      return 12;
+      return 2;
     case 'jump':
       return 0.4;
     case 'reach':
+      return 8.5; // standing still already scores about 6.9
     case 'climb':
-      return 3;
+      return 1; // past the first stair
     default:
       return 1.5; // walk — only strong walkers lock against amputation
   }

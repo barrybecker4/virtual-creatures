@@ -52,6 +52,26 @@ describe('seedPopulation elite mix', () => {
     }
   });
 
+  it('makes seeded elites earn their score again instead of trusting stored ones', () => {
+    const elite = createSeedDirectGraph(createRng(4), 0, 'walker');
+    elite.metadata = {
+      ...elite.metadata,
+      parentFitness: 13,
+      lineageBest: 13,
+      lineagePeakFitness: 13,
+      elitePreserved: true,
+    };
+    const [seeded] = seedPopulation('direct-graph', 1, createRng(3), 'walk', {
+      eliteFraction: 1,
+      seedElites: [elite],
+    });
+    expect(seeded!.metadata).toMatchObject({ seededFromElite: true });
+    for (const key of ['parentFitness', 'lineageBest', 'lineagePeakFitness', 'elitePreserved']) {
+      expect(seeded!.metadata).not.toHaveProperty(key);
+    }
+    expect(elite.metadata.lineageBest).toBe(13);
+  });
+
   it('behaves like fresh seeds when the elite pool is empty', () => {
     const rng = createRng(9);
     const pop = seedPopulation('direct-graph', 4, rng, 'walk', {
