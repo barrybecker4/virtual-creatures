@@ -14,6 +14,7 @@
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { runEvolution } from '../evolution/runner.js';
+import { createNodeEvaluator } from './nodeEvaluator.js';
 import { asDirectGraph, listNodeIds } from '../encodings/directGraph.js';
 import type { Genotype } from '../types.js';
 
@@ -299,6 +300,7 @@ async function main() {
   }
 
   const summaries: ComboSummary[] = [];
+  const evaluator = createNodeEvaluator();
 
   for (const combo of combos) {
     console.log(`\n▶ ${combo.name}`);
@@ -321,7 +323,7 @@ async function main() {
         selection: 'tournament',
         algorithm: combo.algorithm,
         llmBaseUrl,
-        concurrency: 2,
+        evaluator,
         onGeneration: ({ generation, best, population: pop }) => {
           const m =
             pop.reduce((s, p) => s + p.fitness.scalarFitness, 0) / Math.max(1, pop.length);
@@ -382,6 +384,8 @@ async function main() {
       `${s.name.padEnd(22)} ${s.finalBestMean.toFixed(4).padStart(8)} ${s.finalBestStd.toFixed(4).padStart(8)} ${gtt.padStart(8)} ${String(Math.round(s.gensToThresholdHitRate * 100)).padStart(5)}% ${s.diversityMean.toFixed(3).padStart(8)}`,
     );
   }
+
+  evaluator.dispose();
 
   const meta = {
     taskId,

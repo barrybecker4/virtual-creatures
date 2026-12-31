@@ -4,6 +4,7 @@ import { MapElitesAlgorithm, SimpleGenerationalGA, type ArchiveSnapshot } from '
 import { RandomMutation } from '../operators/randomMutation.js';
 import { NoveltySearchSelection, TournamentSelection } from '../operators/selection.js';
 import { SubtreeCrossover } from '../operators/subtreeCrossover.js';
+import { inProcessEvaluator, type Evaluator } from './evaluator.js';
 import { evaluateGenotype } from '../simulation/simulate.js';
 import { getTask } from '../simulation/tasks.js';
 import { applyHumanRatings } from '../operators/humanFitness.js';
@@ -77,8 +78,8 @@ export interface RunConfig {
    * Persist this to resume after sleep / tab discard.
    */
   onCheckpoint?: (state: EvolutionResumeState) => void | Promise<void>;
-  /** Cap parallel evaluations */
-  concurrency?: number;
+  /** Scores creatures; the caller disposes it. Default: one at a time on this thread. */
+  evaluator?: Evaluator;
   /** Fraction of gen-0 drawn from `seedElites` (0–1). Default 0. */
   eliteFraction?: number;
   /** Prior elites to mix into the starting population. */
@@ -140,14 +141,20 @@ async function mapPool<T, R>(
   return results;
 }
 
+/** Add a full-length replay, keeping the score the creature was selected on. */
+async function withReplay(scored: ScoredGenotype, taskId: string): Promise<FitnessResult> {
+  const { replay } = await evaluateGenotype(scored.genotype, taskId, { recordReplay: true });
+  return { ...scored.fitness, replay };
+}
+
 export async function evaluatePopulation(
   genotypes: Genotype[],
   taskId: string,
-  opts?: { concurrency?: number; recordBestReplay?: boolean },
+  opts?: { evaluator?: Evaluator; recordBestReplay?: boolean },
 ): Promise<ScoredGenotype[]> {
-  const concurrency = opts?.concurrency ?? 4;
-  const fitnesses = await mapPool(genotypes, concurrency, (g) =>
-    evaluateGenotype(g, taskId, { recordReplay: false }),
+  const evaluator = opts?.evaluator ?? inProcessEvaluator;
+  const fitnesses = await mapPool(genotypes, evaluator.concurrency, (g) =>
+    evaluator.evaluate(g, taskId),
   );
   const scored: ScoredGenotype[] = genotypes.map((g, i) => ({
     genotype: g,
@@ -158,7 +165,7 @@ export async function evaluatePopulation(
     const best = scored.reduce((a, b) =>
       a.fitness.scalarFitness >= b.fitness.scalarFitness ? a : b,
     );
-    best.fitness = await evaluateGenotype(best.genotype, taskId, { recordReplay: true });
+    best.fitness = await withReplay(best, taskId);
   }
 
   return scored;
@@ -309,7 +316,7 @@ export async function runEvolution(config: RunConfig): Promise<{
 
   for (let gen = startGen; gen < config.generations; gen++) {
     population = await evaluatePopulation(genotypes, config.taskId, {
-      concurrency: config.concurrency ?? 4,
+      evaluator: config.evaluator,
       recordBestReplay:
         !!config.recordBestReplay && (config.interactive || gen === config.generations - 1),
     });
@@ -388,9 +395,7 @@ export async function runEvolution(config: RunConfig): Promise<{
       a.fitness.scalarFitness >= b.fitness.scalarFitness ? a : b,
     );
     if (!best.fitness.replay) {
-      best.fitness = await evaluateGenotype(best.genotype, config.taskId, {
-        recordReplay: true,
-      });
+      best.fitness = await withReplay(best, config.taskId);
     }
   }
 

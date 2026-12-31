@@ -9,7 +9,7 @@ describe('runEvolution resume', () => {
     const popSize = 4;
     const rng = createRng(seed);
     const genotypes = seedPopulation('direct-graph', popSize, rng, 'walk');
-    const scored = await evaluatePopulation(genotypes, 'walk', { concurrency: 2 });
+    const scored = await evaluatePopulation(genotypes, 'walk');
     const history = [scored.map((p) => ({ ...p.fitness, replay: undefined }))];
     const rngState = rng.getState();
 
@@ -25,7 +25,6 @@ describe('runEvolution resume', () => {
       crossover: 'subtree',
       selection: 'tournament',
       algorithm: 'generational',
-      concurrency: 2,
       onGeneration: ({ generation }) => {
         evaluated.push(generation);
       },
@@ -45,7 +44,6 @@ describe('runEvolution resume', () => {
       crossover: 'subtree',
       selection: 'tournament',
       algorithm: 'generational',
-      concurrency: 2,
       resumeFrom: {
         runId: 'resume-test',
         nextGeneration: 1,

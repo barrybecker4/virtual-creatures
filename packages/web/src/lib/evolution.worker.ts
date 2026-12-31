@@ -6,15 +6,19 @@ import {
   type RunConfig,
   type ScoredGenotype,
 } from '@vc/engine';
+import { createBrowserEvaluator } from './browserEvaluator';
 
 export type WorkerIn =
   | {
       type: 'start';
-      config: Omit<RunConfig, 'onGeneration' | 'onAwaitHuman' | 'onCheckpoint'>;
+      config: Omit<RunConfig, 'onGeneration' | 'onAwaitHuman' | 'onCheckpoint' | 'evaluator'>;
     }
   | {
       type: 'resume';
-      config: Omit<RunConfig, 'onGeneration' | 'onAwaitHuman' | 'onCheckpoint' | 'resumeFrom'>;
+      config: Omit<
+        RunConfig,
+        'onGeneration' | 'onAwaitHuman' | 'onCheckpoint' | 'evaluator' | 'resumeFrom'
+      >;
       resumeFrom: EvolutionResumeState;
     }
   | { type: 'advance'; ratings: Record<string, number>; blend: number }
@@ -71,6 +75,8 @@ self.onmessage = async (ev: MessageEvent<WorkerIn>) => {
 
   const resumeFrom = msg.type === 'resume' ? msg.resumeFrom : msg.config.resumeFrom;
 
+  // Stop terminates this worker, and its own workers with it; `finally` covers normal ends
+  const evaluator = createBrowserEvaluator();
   try {
     post({
       type: 'status',
@@ -79,7 +85,7 @@ self.onmessage = async (ev: MessageEvent<WorkerIn>) => {
     const result = await runEvolution({
       ...msg.config,
       resumeFrom,
-      concurrency: 2,
+      evaluator,
       recordBestReplay: true,
       onCheckpoint: async (state) => {
         if (abort || run !== activeRun) return;
@@ -139,5 +145,7 @@ self.onmessage = async (ev: MessageEvent<WorkerIn>) => {
   } catch (err) {
     if (run !== activeRun) return;
     post({ type: 'error', message: err instanceof Error ? err.message : String(err) });
+  } finally {
+    evaluator.dispose();
   }
 };

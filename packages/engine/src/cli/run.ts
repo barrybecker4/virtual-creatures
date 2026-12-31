@@ -1,5 +1,8 @@
 #!/usr/bin/env node
+import { availableParallelism } from 'node:os';
+import { inProcessEvaluator } from '../evolution/evaluator.js';
 import { runEvolution } from '../evolution/runner.js';
+import { createNodeEvaluator } from './nodeEvaluator.js';
 
 function arg(name: string, fallback?: string): string | undefined {
   const idx = process.argv.indexOf(`--${name}`);
@@ -10,6 +13,7 @@ function arg(name: string, fallback?: string): string | undefined {
 async function main() {
   const generations = Number(arg('generations', '8'));
   const population = Number(arg('population', '12'));
+  const workers = Number(arg('workers', String(availableParallelism() - 1)));
   const seed = Number(arg('seed', '42'));
   const taskId = arg('task', 'walk')!;
   const encoding = (arg('encoding', 'direct-graph') ?? 'direct-graph') as
@@ -30,6 +34,7 @@ async function main() {
     `Running evolution: task=${taskId} encoding=${encoding} pop=${population} gens=${generations} seed=${seed} mutation=${mutation} selection=${selection}`,
   );
 
+  const evaluator = workers > 1 ? createNodeEvaluator(workers) : inProcessEvaluator;
   const result = await runEvolution({
     taskId,
     encoding,
@@ -40,7 +45,7 @@ async function main() {
     crossover: 'subtree',
     selection,
     algorithm,
-    concurrency: 2,
+    evaluator,
     recordBestReplay: false,
     onGeneration: ({ generation, best, population: pop }) => {
       const mean =
@@ -49,7 +54,7 @@ async function main() {
         `gen ${generation.toString().padStart(3)}  best=${best.fitness.scalarFitness.toFixed(4)}  mean=${mean.toFixed(4)}  id=${best.genotype.id.slice(0, 8)}`,
       );
     },
-  });
+  }).finally(() => evaluator.dispose());
 
   console.log('---');
   console.log(`runId=${result.runId}`);

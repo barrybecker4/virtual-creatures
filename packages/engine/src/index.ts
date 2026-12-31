@@ -50,6 +50,12 @@ export { applyHumanRatings } from './operators/humanFitness.js';
 export type { HumanRatings } from './operators/humanFitness.js';
 export { SimpleGenerationalGA, MapElitesAlgorithm } from './evolution/algorithms.js';
 export type { ArchiveSnapshot, ArchiveCellSnapshot } from './evolution/algorithms.js';
+export {
+  answerEvaluationRequest,
+  inProcessEvaluator,
+  WorkerPoolEvaluator,
+} from './evolution/evaluator.js';
+export type { EvaluationReply, EvaluationRequest, Evaluator, WorkerHandle } from './evolution/evaluator.js';
 export { runEvolution, evaluatePopulation, seedPopulation, resolveStrategies } from './evolution/runner.js';
 export type { RunConfig, EvolutionResumeState } from './evolution/runner.js';
 export {
