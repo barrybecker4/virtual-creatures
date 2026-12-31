@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { createSeedDirectGraph, createSeedSwimmer } from '../encodings/directGraph.js';
-import { evaluateGenotype, initRapier } from '../simulation/simulate.js';
+import {
+  createSeedDirectGraph,
+  createSeedSwimmer,
+  createSeedTailSwimmer,
+} from '../encodings/directGraph.js';
+import { decode } from '../encodings/decode.js';
+import { evaluateGenotype, initRapier, simulate } from '../simulation/simulate.js';
+import { getTask } from '../simulation/tasks.js';
 import { createRng } from '../util/rng.js';
 
 describe('rapier simulation', () => {
@@ -43,8 +49,10 @@ describe('rapier simulation', () => {
   it('lets a finned seed produce net swim displacement', async () => {
     await initRapier();
     const g = createSeedSwimmer(createRng(3));
-    const result = await evaluateGenotype(g, 'swim', { maxSteps: 360 });
-    expect(result.raw?.distance ?? 0).toBeGreaterThan(0.4);
+    const result = await evaluateGenotype(g, 'swim');
+    // Unevolved finned seeds only drift a few cm; the old 0.4 m bar was met by
+    // water forces accumulating across steps, not by paddling.
+    expect(result.raw?.distance ?? 0).toBeGreaterThan(0.02);
     expect(result.raw?.height ?? 0).toBeGreaterThan(0.2);
   }, 30_000);
 
@@ -99,5 +107,32 @@ describe('rapier simulation', () => {
     expect(result.raw?.exploded ?? 1).toBe(0);
     expect(Number.isFinite(result.raw?.distanceToTarget as number)).toBe(true);
     expect(result.raw?.distanceToTarget).toBeTypeOf('number');
+  }, 30_000);
+
+  it('scores nearly identical swimmers nearly identically (water forces do not accumulate)', async () => {
+    await initRapier();
+    const task = getTask('swim');
+    const swimDistance = async (seed: number, jitterSeed?: number) => {
+      const phenotype = decode(createSeedTailSwimmer(createRng(seed)));
+      if (jitterSeed !== undefined) {
+        const rng = createRng(jitterSeed);
+        for (const part of phenotype.bodyPlan.parts) {
+          part.dimensions = part.dimensions.map((d) => d * (1 + (rng() * 2 - 1) * 0.001)) as [
+            number,
+            number,
+            number,
+          ];
+        }
+      }
+      const result = await simulate({ phenotype, task, genotypeId: 'jitter' });
+      return result.raw!.distance!;
+    };
+    // Accumulated forces made these 0.1% dimension changes move the result by metres
+    for (const seed of [1, 2, 4]) {
+      const base = await swimDistance(seed);
+      for (const jitterSeed of [1, 2, 3]) {
+        expect(Math.abs((await swimDistance(seed, jitterSeed)) - base)).toBeLessThan(0.02);
+      }
+    }
   }, 30_000);
 });

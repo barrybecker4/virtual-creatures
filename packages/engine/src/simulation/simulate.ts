@@ -431,6 +431,10 @@ export async function simulate(opts: SimulateOptions): Promise<FitnessResult> {
 
     if (water) {
       for (const h of handles) {
+        // Rapier keeps user forces across steps until reset; without this every
+        // step's buoyancy and drag would pile on top of all the earlier ones.
+        h.body.resetForces(true);
+        h.body.resetTorques(true);
         const p = h.body.translation();
         const mass = h.body.mass();
         const depth = SWIM_SURFACE_Y - p.y;
