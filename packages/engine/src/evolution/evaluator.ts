@@ -1,11 +1,16 @@
 import { evaluateGenotype } from '../simulation/simulate.js';
-import type { FitnessResult, Genotype } from '../types.js';
+import type { Genotype, ScoredGenotype } from '../types.js';
+import { learnController } from './learning.js';
 
 /** Scores creatures. Swappable so a run can use worker threads where the host has them. */
 export interface Evaluator {
   /** How many creatures it can usefully score at once. */
   readonly concurrency: number;
-  evaluate(genotype: Genotype, taskId: string): Promise<FitnessResult>;
+  /**
+   * Score a creature, first letting it practise for `tries` runs (default 0). Returns the
+   * creature as practised: same id and body, with whatever controller it learned.
+   */
+  evaluate(genotype: Genotype, taskId: string, tries?: number): Promise<ScoredGenotype>;
   /** Release any workers. The evaluator must not be used afterwards. */
   dispose(): void;
 }
@@ -13,21 +18,23 @@ export interface Evaluator {
 /** Scores creatures one at a time on the calling thread. */
 export const inProcessEvaluator: Evaluator = {
   concurrency: 1,
-  evaluate: (genotype, taskId) => evaluateGenotype(genotype, taskId, { recordReplay: false }),
+  evaluate: (genotype, taskId, tries = 0) =>
+    learnController(genotype, tries, (g) => evaluateGenotype(g, taskId, { recordReplay: false })),
   dispose: () => {},
 };
 
 export interface EvaluationRequest {
   genotype: Genotype;
   taskId: string;
+  tries?: number;
 }
 
-export type EvaluationReply = { result: FitnessResult } | { error: string };
+export type EvaluationReply = { result: ScoredGenotype } | { error: string };
 
 /** Worker side of the pool: score one request. Never throws. */
 export async function answerEvaluationRequest(request: EvaluationRequest): Promise<EvaluationReply> {
   try {
-    return { result: await inProcessEvaluator.evaluate(request.genotype, request.taskId) };
+    return { result: await inProcessEvaluator.evaluate(request.genotype, request.taskId, request.tries) };
   } catch (err) {
     return { error: err instanceof Error ? err.message : String(err) };
   }
@@ -43,7 +50,7 @@ export interface WorkerHandle {
 }
 
 interface Job extends EvaluationRequest {
-  resolve(result: FitnessResult): void;
+  resolve(result: ScoredGenotype): void;
   reject(err: Error): void;
 }
 
@@ -70,10 +77,10 @@ export class WorkerPoolEvaluator implements Evaluator {
     this.concurrency = Math.max(1, Math.floor(size) || 1);
   }
 
-  evaluate(genotype: Genotype, taskId: string): Promise<FitnessResult> {
+  evaluate(genotype: Genotype, taskId: string, tries = 0): Promise<ScoredGenotype> {
     if (this.disposed) return Promise.reject(new Error('Evaluator disposed'));
     return new Promise((resolve, reject) => {
-      this.queue.push({ genotype, taskId, resolve, reject });
+      this.queue.push({ genotype, taskId, tries, resolve, reject });
       this.dispatch();
     });
   }
@@ -96,7 +103,7 @@ export class WorkerPoolEvaluator implements Evaluator {
       }
       const job = this.queue.shift()!;
       this.busy.set(worker, job);
-      worker.post({ genotype: job.genotype, taskId: job.taskId });
+      worker.post({ genotype: job.genotype, taskId: job.taskId, tries: job.tries });
     }
   }
 
@@ -133,6 +140,6 @@ export class WorkerPoolEvaluator implements Evaluator {
   }
 
   private runHere(job: Job): void {
-    inProcessEvaluator.evaluate(job.genotype, job.taskId).then(job.resolve, job.reject);
+    inProcessEvaluator.evaluate(job.genotype, job.taskId, job.tries).then(job.resolve, job.reject);
   }
 }

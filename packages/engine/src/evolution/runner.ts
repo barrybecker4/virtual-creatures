@@ -47,6 +47,19 @@ export interface EvolutionResumeState {
   };
 }
 
+/** Practice runs per new creature that the app and CLI start with. */
+export const DEFAULT_LEARNING_TRIES = 8;
+
+// Best of the settings compared at equal simulation counts over all five tasks
+/** Share of the population that lives on each generation while learning is on. */
+const SURVIVOR_FRACTION = 0.25;
+/** Extra practice for creatures that live on. */
+const SURVIVOR_TRIES = 4;
+
+function practiceTries(config: RunConfig): number {
+  return config.encoding === 'cppn' ? 0 : Math.max(0, config.learningTries ?? 0);
+}
+
 export interface RunConfig {
   runId?: string;
   taskId: string;
@@ -68,6 +81,8 @@ export interface RunConfig {
     best: ScoredGenotype;
     archive?: ArchiveSnapshot;
   }) => void | Promise<void>;
+  /** Called as each creature of a generation finishes, since practice makes generations long. */
+  onProgress?: (info: { generation: number; done: number; total: number }) => void;
   /** Interactive mode: called after each generation except the last. */
   onAwaitHuman?: (info: {
     generation: number;
@@ -80,6 +95,13 @@ export interface RunConfig {
   onCheckpoint?: (state: EvolutionResumeState) => void | Promise<void>;
   /** Scores creatures; the caller disposes it. Default: one at a time on this thread. */
   evaluator?: Evaluator;
+  /**
+   * Practice runs each new creature gets to tune its movement before it is judged (default 0).
+   * Each try costs one more simulation; bodies that stay far behind their parent stop early.
+   * Also turns on survival by body age, so new bodies are not crowded out by practised ones.
+   * Has no effect on CPPN bodies.
+   */
+  learningTries?: number;
   /** Fraction of gen-0 drawn from `seedElites` (0–1). Default 0. */
   eliteFraction?: number;
   /** Prior elites to mix into the starting population. */
@@ -118,7 +140,7 @@ export function resolveStrategies(config: RunConfig): {
   const algorithm: EvolutionAlgorithm =
     config.algorithm === 'map-elites'
       ? new MapElitesAlgorithm(task.behaviorSpace)
-      : new SimpleGenerationalGA();
+      : new SimpleGenerationalGA(0.6, 2, 0.15, practiceTries(config) > 0 ? SURVIVOR_FRACTION : 0);
 
   return { mutation, crossover, selection, algorithm };
 }
@@ -150,16 +172,22 @@ async function withReplay(scored: ScoredGenotype, taskId: string): Promise<Fitne
 export async function evaluatePopulation(
   genotypes: Genotype[],
   taskId: string,
-  opts?: { evaluator?: Evaluator; recordBestReplay?: boolean },
+  opts?: {
+    evaluator?: Evaluator;
+    recordBestReplay?: boolean;
+    learningTries?: number;
+    survivorTries?: number;
+    onScored?: (done: number) => void;
+  },
 ): Promise<ScoredGenotype[]> {
   const evaluator = opts?.evaluator ?? inProcessEvaluator;
-  const fitnesses = await mapPool(genotypes, evaluator.concurrency, (g) =>
-    evaluator.evaluate(g, taskId),
-  );
-  const scored: ScoredGenotype[] = genotypes.map((g, i) => ({
-    genotype: g,
-    fitness: fitnesses[i]!,
-  }));
+  let done = 0;
+  const scored = await mapPool(genotypes, evaluator.concurrency, async (g) => {
+    const tries = (g.metadata?.elitePreserved ? opts?.survivorTries : opts?.learningTries) ?? 0;
+    const result = await evaluator.evaluate(g, taskId, tries);
+    opts?.onScored?.(++done);
+    return result;
+  });
 
   if (opts?.recordBestReplay && scored.length) {
     const best = scored.reduce((a, b) =>
@@ -175,8 +203,15 @@ function cloneEliteSeed(elite: Genotype, rng: () => number): Genotype {
   const clone = structuredClone(elite);
   const originalId = elite.id;
   // Scores the elite earned earlier may come from different physics: make it prove itself again
-  const { parentFitness: _p, lineageBest: _b, lineagePeakFitness: _k, elitePreserved: _e, ...meta } =
-    clone.metadata ?? {};
+  const {
+    parentFitness: _p,
+    lineageBest: _b,
+    lineagePeakFitness: _k,
+    elitePreserved: _e,
+    learning: _l,
+    bodyAge: _a,
+    ...meta
+  } = clone.metadata ?? {};
   return {
     ...clone,
     id: uuid(rng),
@@ -320,6 +355,10 @@ export async function runEvolution(config: RunConfig): Promise<{
   for (let gen = startGen; gen < config.generations; gen++) {
     population = await evaluatePopulation(genotypes, config.taskId, {
       evaluator: config.evaluator,
+      learningTries: practiceTries(config),
+      survivorTries: Math.min(SURVIVOR_TRIES, practiceTries(config)),
+      onScored: (done) =>
+        config.onProgress?.({ generation: gen, done, total: genotypes.length }),
       recordBestReplay:
         !!config.recordBestReplay && (config.interactive || gen === config.generations - 1),
     });

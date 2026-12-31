@@ -56,7 +56,9 @@ export {
   WorkerPoolEvaluator,
 } from './evolution/evaluator.js';
 export type { EvaluationReply, EvaluationRequest, Evaluator, WorkerHandle } from './evolution/evaluator.js';
-export { runEvolution, evaluatePopulation, seedPopulation, resolveStrategies } from './evolution/runner.js';
+export { canLearn, learnController } from './evolution/learning.js';
+export type { LearningRecord } from './evolution/learning.js';
+export { DEFAULT_LEARNING_TRIES, runEvolution, evaluatePopulation, seedPopulation, resolveStrategies } from './evolution/runner.js';
 export type { RunConfig, EvolutionResumeState } from './evolution/runner.js';
 export {
   LLMGuidedMutation,
