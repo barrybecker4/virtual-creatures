@@ -12,6 +12,7 @@ import {
   worldToLocal,
 } from '../kinematics/bodyKinematics.js';
 import { motorGainsByPart, type MotorGains } from './motorGains.js';
+import { longestCycleSeconds, StallDetector } from './stall.js';
 import { standOnGround } from './spawn.js';
 import type { FitnessResult, Genotype, Phenotype, SimulationFrame, SimulationState } from '../types.js';
 import {
@@ -46,6 +47,8 @@ export interface SimulateOptions {
   maxSteps?: number;
   dt?: number;
   recordReplay?: boolean;
+  /** Stop creatures that are going nowhere (default true; replays always run in full). */
+  earlyExit?: boolean;
   /** Record every Nth frame when replaying */
   replayStride?: number;
 }
@@ -438,6 +441,11 @@ export async function simulate(opts: SimulateOptions): Promise<FitnessResult> {
   const limbHandles = handles.filter((h) => h.partId !== rootHandle.partId);
   state.limbCount = limbHandles.length;
 
+  const stall =
+    opts.task.stall && opts.earlyExit !== false && !opts.recordReplay
+      ? new StallDetector(opts.task.stall, longestCycleSeconds(opts.phenotype.controller), dt)
+      : undefined;
+
   for (let step = 0; step < maxSteps; step++) {
     const t = step * dt;
 
@@ -567,6 +575,11 @@ export async function simulate(opts: SimulateOptions): Promise<FitnessResult> {
     }
 
     if (state.exploded) break;
+    if (stall?.update(com)) {
+      // Credit the time not simulated, so path length compares with creatures run in full
+      state.comPathLength *= maxSteps / (step + 1);
+      break;
+    }
 
     const yCap = water ? 12 : 4.5;
     if (rp.y < -8 || rp.y > yCap || Math.abs(rp.x) > 40 || Math.abs(rp.z) > 40) break;

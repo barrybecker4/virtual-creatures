@@ -1,3 +1,4 @@
+import type { StallRule } from './stall.js';
 import type { Phenotype, SimulationFrame, SimulationState } from '../types.js';
 
 export interface TaskScore {
@@ -27,6 +28,8 @@ export interface TaskDefinition {
   setupWorld?: (world: unknown) => void;
   /** Creatures start with every part behind this world X (keeps them clear of obstacles). */
   spawnMaxX?: number;
+  /** Stop simulating creatures that are going nowhere; omit to always run in full. */
+  stall?: StallRule;
 }
 
 export const walkTask: TaskDefinition = {
@@ -118,6 +121,9 @@ export const walkTask: TaskDefinition = {
 
 export const jumpTask: TaskDefinition = {
   id: 'jump',
+  // Only jump: its peak is already banked by the time a body settles. Elsewhere, rules
+  // strict enough to spare slow starters saved under 15%, so those modes always run in full.
+  stall: { minSeconds: 3, minProgress: 0.02, cycles: 1 },
   description: 'Maximize how far the center of mass rises above its standing start',
   environment: 'land',
   behaviorSpace: {
