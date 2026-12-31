@@ -8,6 +8,7 @@ import {
   CLIMB_SUMMIT_Y,
   CLIMB_TARGET,
   climbTask,
+  reachTask,
   swimTask,
   walkTask,
 } from './tasks.js';
@@ -139,6 +140,16 @@ describe('walkTask scoring', () => {
     expect(walker.scalarFitness).toBeGreaterThan(roller.scalarFitness);
   });
 
+  it('does not pay towers for toppling over', () => {
+    const topple = baseState({ initialComPosition: [0, 2.2, 0], comPosition: [3.4, 0.2, 0], comPathLength: 4 });
+    expect(walkTask.score(topple).scalarFitness).toBe(0);
+    // Crouching a little while walking costs nothing
+    const walk = { comPosition: [3.4, 0.7, 0] as [number, number, number], comPathLength: 4 };
+    expect(walkTask.score(baseState(walk)).scalarFitness).toBe(
+      walkTask.score(baseState({ ...walk, initialComPosition: [0, 0.7, 0] })).scalarFitness,
+    );
+  });
+
   it('uses Distance × Limb count behavior axes', () => {
     expect(walkTask.behaviorSpace.axes[0].name).toBe('Distance');
     expect(walkTask.behaviorSpace.axes[1].name).toBe('Limb count');
@@ -252,6 +263,18 @@ describe('climbTask scoring', () => {
     expect(summit.raw?.onStairs).toBe(1);
     expect(summit.scalarFitness).toBeGreaterThan(mid.scalarFitness);
     expect(summit.scalarFitness).toBeGreaterThan(5);
+  });
+});
+
+describe('reachTask scoring', () => {
+  it('prefers walking to the target over falling towards it', () => {
+    const walked = reachTask.score(
+      baseState({ initialComPosition: [0, 0.4, 0], comPosition: [1.5, 0.35, 0] }),
+    );
+    const fell = reachTask.score(
+      baseState({ initialComPosition: [0, 2.2, 0], comPosition: [2.5, 0.2, 0] }),
+    );
+    expect(walked.scalarFitness).toBeGreaterThan(fell.scalarFitness);
   });
 });
 

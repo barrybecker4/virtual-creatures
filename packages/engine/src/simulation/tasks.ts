@@ -32,6 +32,22 @@ export interface TaskDefinition {
   stall?: StallRule;
 }
 
+/** Height a walking body may lose, e.g. by crouching, before it counts as falling over. */
+const FALL_ALLOWANCE = 0.15;
+/** Metres a toppling body can cover per metre of height it loses, bounces included. */
+const FALL_REACH = 3;
+
+/**
+ * Horizontal distance that merely falling over could explain. Without this, evolution
+ * grows tall towers that topple instead of creatures that move.
+ */
+export function fallDistance(
+  state: Pick<SimulationState, 'initialComPosition' | 'comPosition'>,
+): number {
+  const lost = state.initialComPosition[1] - state.comPosition[1];
+  return FALL_REACH * Math.max(0, lost - FALL_ALLOWANCE);
+}
+
 export const walkTask: TaskDefinition = {
   id: 'walk',
   description:
@@ -48,12 +64,14 @@ export const walkTask: TaskDefinition = {
     const dx = state.comPosition[0] - state.initialComPosition[0];
     const dz = state.comPosition[2] - state.initialComPosition[2];
     const horizontal = Math.sqrt(dx * dx + dz * dz);
+    const travel = Math.max(0, horizontal - fallDistance(state));
     const upright = Math.min(1, Math.max(0, state.meanUpright));
     const gait = Math.min(1, Math.max(0, state.contactFlipRate));
     const limbCount = Math.max(0, state.limbCount);
     const raw = {
       distance: horizontal,
       comDistance: horizontal,
+      travel,
       height: state.comPosition[1],
       maxHeight: state.maxComHeight,
       pathLength: state.comPathLength,
@@ -98,12 +116,13 @@ export const walkTask: TaskDefinition = {
     const gaitFactor =
       0.15 + 0.85 * limbPresence * (0.4 * stepping + 0.35 * artic + 0.25 * footUse);
 
-    const flyPenalty = state.maxComHeight > 2.4 ? (state.maxComHeight - 2.4) * 1.2 : 0;
+    const rise = state.maxComHeight - state.initialComPosition[1];
+    const flyPenalty = Math.max(0, rise - 1.25) * 1.2;
 
     // Fitness is almost entirely distance × gait quality — stand-and-wobble ≈ 0
     const fitness = Math.max(
       0,
-      horizontal *
+      travel *
         efficiencyFactor *
         tumbleFactor *
         bellyFactor *
@@ -113,7 +132,7 @@ export const walkTask: TaskDefinition = {
     );
     return {
       scalarFitness: fitness,
-      behaviorDescriptor: [horizontal, limbCount],
+      behaviorDescriptor: [travel, limbCount],
       raw,
     };
   },
@@ -182,7 +201,7 @@ export const reachTask: TaskDefinition = {
       return { scalarFitness: 0, behaviorDescriptor: [d, state.maxComHeight], raw };
     }
     return {
-      scalarFitness: Math.max(0, 10 - d),
+      scalarFitness: Math.max(0, 10 - d - fallDistance(state)),
       behaviorDescriptor: [d, state.maxComHeight],
       raw,
     };
@@ -237,8 +256,9 @@ export const climbTask: TaskDefinition = {
   },
   score: (state) => {
     const [tx, ty, tz] = CLIMB_TARGET;
-    const [cx, cy, cz] = state.comPosition;
-    const d = Math.hypot(cx - tx, cy - ty, cz - tz);
+    const [comX, cy, cz] = state.comPosition;
+    const cx = comX - fallDistance(state);
+    const d = Math.hypot(comX - tx, cy - ty, cz - tz);
     const initialY = state.initialComPosition[1];
     const surfaceY = climbSurfaceY(cx);
     const zAlign = Math.max(0, 1 - Math.abs(cz) / (CLIMB_STEP_WIDTH * 0.7));
@@ -249,7 +269,7 @@ export const climbTask: TaskDefinition = {
       cy <= surfaceY + 1.4 &&
       Math.abs(cz) <= CLIMB_STEP_WIDTH * 0.65;
     // High-x / low-y = walking beside the stair wall
-    const underCliff = cx >= CLIMB_STAIRS_START_X && cy < surfaceY - 0.15;
+    const underCliff = comX >= CLIMB_STAIRS_START_X && cy < climbSurfaceY(comX) - 0.15;
 
     // Height climbed, as a share of the staircase: the step under the body or its rise above
     // the standing start, whichever is greater. Absolute COM height would pay tall bodies for
