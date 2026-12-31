@@ -86,7 +86,7 @@
   /** Latest engine checkpoint for UI merge on save. */
   let lastEngineCheckpoint: EvolutionResumeState | null = null;
   /** Latest gallery save, shown beside the button. Names its creature because a run changes the selection. */
-  let favorite: { id: string; state: 'saving' | 'saved' | 'failed'; detail?: string } | null = null;
+  let favorite: { id: string; state: 'saving' | 'saved' | 'failed'; detail?: string; command?: string } | null = null;
   /** Creatures of this run already in the gallery. */
   let favoritedIds = new Set<string>();
 
@@ -663,11 +663,27 @@
           genotype: creature.genotype,
         }),
       });
-      next = res.ok
-        ? { id, state: 'saved' }
-        : { id, state: 'failed', detail: `The worker answered with HTTP ${res.status}.` };
+      if (res.ok) {
+        next = { id, state: 'saved' };
+      } else {
+        const body = (await res.json().catch(() => null)) as { error?: string } | null;
+        const reason = body?.error ?? `HTTP ${res.status}`;
+        next = /no such (table|column)/.test(reason)
+          ? {
+              id,
+              state: 'failed',
+              detail: "The worker's database is not set up. Create its tables with",
+              command: 'pnpm db:migrate:local',
+            }
+          : { id, state: 'failed', detail: `The worker answered: ${reason}` };
+      }
     } catch {
-      next = { id, state: 'failed', detail: `Cannot reach the worker at ${$setup.llmBaseUrl}.` };
+      next = {
+        id,
+        state: 'failed',
+        detail: `Cannot reach the worker at ${$setup.llmBaseUrl}. If it is not running, start it with`,
+        command: 'pnpm dev:worker',
+      };
     }
     // A new run started meanwhile: this result is about a creature no longer on the page
     if (saved !== favoritedIds) return;
@@ -990,7 +1006,7 @@
         Saved {favorite.id.slice(0, 8)}. <a href="/gallery" target="_blank" rel="noopener">Open gallery</a>
       {:else if favorite}
         Could not save {favorite.id.slice(0, 8)}. {favorite.detail}
-        If it is not running, start it with <code>pnpm dev:worker</code>, then try again.
+        {#if favorite.command}<code>{favorite.command}</code>, then try again.{/if}
       {/if}
     </div>
 
