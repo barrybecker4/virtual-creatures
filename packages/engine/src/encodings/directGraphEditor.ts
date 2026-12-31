@@ -5,6 +5,7 @@ import {
   distalExtensionOffset,
   GRAFT_ATTACH_OFFSET,
   GRAFT_ROOT_ATTACH_OFFSET,
+  hingeOffsetInParent,
   mirrorAttachPosition,
   suggestRandomAttachOffset,
 } from '../kinematics/bodyKinematics.js';
@@ -20,6 +21,9 @@ export interface DirectGraphEditorContext {
   rng: () => number;
   taskId?: string;
 }
+
+/** Sibling limbs hinged closer than this (metres) would sit on top of each other. */
+const MIN_HINGE_SPACING = 0.05;
 
 /** Max body nodes by task — enforced at every topology edit. */
 export function nodeCapForTask(taskId?: string): number {
@@ -334,11 +338,34 @@ export class DirectGraphEditor {
     return true;
   }
 
-  /** Mirror a limb subtree across the sagittal plane with antiphase oscillators. */
+  /** True when the mirrored copy of this limb would land on a limb its parent already has. */
+  private mirrorSlotTaken(limbId: string): boolean {
+    const link = this.findParentEdge(limbId);
+    if (!link) return true;
+    const parent = this.data.nodes[link.parentId]!;
+    const slot = hingeOffsetInParent(
+      mirrorAttachPosition(link.edge.transform.position),
+      true,
+      parent.dimensions,
+    );
+    return parent.children.some((e) => {
+      const hinge = hingeOffsetInParent(e.transform.position, e.reflection, parent.dimensions);
+      return (
+        Math.hypot(hinge[0] - slot[0], hinge[1] - slot[1], hinge[2] - slot[2]) < MIN_HINGE_SPACING
+      );
+    });
+  }
+
+  /**
+   * Mirror a limb subtree across the sagittal plane with antiphase oscillators.
+   * Limbs that already have a counterpart are skipped; returns false if none is left.
+   */
   mirrorLimb(): boolean {
     const attached = this.nodeIds().filter((id) => id !== this.data.rootId);
     const rootChildIds = this.data.nodes[this.data.rootId]!.children.map((e) => e.childNodeId);
-    const candidates = rootChildIds.length > 0 ? rootChildIds : attached;
+    const candidates = (rootChildIds.length > 0 ? rootChildIds : attached).filter(
+      (id) => !this.mirrorSlotTaken(id),
+    );
     if (candidates.length === 0) return false;
 
     const sourceId = pick(candidates, this.ctx.rng);

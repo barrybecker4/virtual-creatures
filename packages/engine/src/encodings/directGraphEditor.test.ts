@@ -1,13 +1,17 @@
 import { describe, expect, it } from 'vitest';
 import {
   asDirectGraph,
+  createSeedMonopod,
   createSeedQuadruped,
+  createSwimSeed,
+  createWalkSeed,
   DirectGraphEditor,
   listNodeIds,
   nodeCapForTask,
 } from '../encodings/directGraph.js';
+import { decode } from './decode.js';
 import { createRng } from '../util/rng.js';
-import type { BodyNode, DirectGraphData } from '../types.js';
+import type { BodyNode, DirectGraphData, Genotype } from '../types.js';
 
 function editor(data: DirectGraphData, taskId = 'walk', seed = 1): DirectGraphEditor {
   return DirectGraphEditor.open(data, { rng: createRng(seed), taskId });
@@ -24,6 +28,58 @@ function minimalGraph(): DirectGraphData {
   };
   return { rootId: 'root', nodes: { root } };
 }
+
+/** Smallest distance between any two decoded parts. */
+function minPartSpacing(genotype: Genotype): number {
+  const { parts } = decode(genotype).bodyPlan;
+  let min = Infinity;
+  for (let i = 0; i < parts.length; i++) {
+    for (let j = 0; j < i; j++) {
+      const a = parts[i]!.position;
+      const b = parts[j]!.position;
+      min = Math.min(min, Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]));
+    }
+  }
+  return min;
+}
+
+const WALK_KINDS = ['monopod', 'biped', 'quad', 'hexapod', 'octopod', 'snake', 'crawler'] as const;
+const SWIM_KINDS = ['finned', 'tail', 'dual-paddle', 'asym'] as const;
+
+describe('part placement', () => {
+  const seeds: Array<[string, string, (seed: number) => Genotype]> = [
+    ...WALK_KINDS.map((k): [string, string, (seed: number) => Genotype] => [
+      'walk',
+      k,
+      (s) => createWalkSeed(createRng(s), 0, k),
+    ]),
+    ...SWIM_KINDS.map((k): [string, string, (seed: number) => Genotype] => [
+      'swim',
+      k,
+      (s) => createSwimSeed(createRng(s), 0, k),
+    ]),
+  ];
+
+  it.each(seeds)('%s %s seed has no coinciding parts', (_task, _kind, make) => {
+    for (let s = 1; s <= 10; s++) expect(minPartSpacing(make(s))).toBeGreaterThan(0.05);
+  });
+
+  it.each(seeds)('mirroring %s %s limbs never stacks parts', (task, _kind, make) => {
+    for (let s = 1; s <= 10; s++) {
+      const g = make(s);
+      const ed = editor(asDirectGraph(g), task, s + 100); // distinct rng: reusing s would repeat node ids
+      for (let i = 0; i < 4; i++) ed.mirrorLimb();
+      expect(minPartSpacing(g)).toBeGreaterThan(0.03);
+    }
+  });
+
+  it('puts biped legs on opposite sides of the torso', () => {
+    const { parts } = decode(createWalkSeed(createRng(1), 0, 'biped')).bodyPlan;
+    const legs = parts.filter((p) => p.parentId === parts[0]!.id);
+    expect(legs).toHaveLength(2);
+    expect(legs[0]!.position[0] * legs[1]!.position[0]).toBeLessThan(0);
+  });
+});
 
 describe('DirectGraphEditor', () => {
   it('enforces node caps by task', () => {
@@ -49,8 +105,15 @@ describe('DirectGraphEditor', () => {
     expect(ed.nodeCount()).toBeGreaterThanOrEqual(2);
   });
 
+  it('mirrorLimb refuses when every limb already has a counterpart', () => {
+    const data = asDirectGraph(createSeedQuadruped(createRng(2)));
+    const before = listNodeIds(data).length;
+    expect(editor(data).mirrorLimb()).toBe(false);
+    expect(listNodeIds(data)).toHaveLength(before);
+  });
+
   it('mirrorLimb adds a reflected copy of one limb subtree', () => {
-    const g = createSeedQuadruped(createRng(2));
+    const g = createSeedMonopod(createRng(2));
     const data = asDirectGraph(g);
     const before = listNodeIds(data).length;
     const ed = editor(data);

@@ -87,6 +87,18 @@ export function attachOnParentSurface(
   return [lx * s, ly * s, lz * s];
 }
 
+/** Parent-local hinge point for an edge, after reflection (negates X) and surface snap. */
+export function hingeOffsetInParent(
+  localAttach: Vec3,
+  reflection: boolean | undefined,
+  parentDims: Vec3,
+): Vec3 {
+  const local: Vec3 = reflection
+    ? [-localAttach[0], localAttach[1], localAttach[2]]
+    : [...localAttach];
+  return attachOnParentSurface(local, parentDims);
+}
+
 /** Parent-local offset for extending a segment from a distal tip. */
 export function distalExtensionOffset(parentDims: Vec3): Vec3 {
   return [0, -parentDims[1] * 0.85, 0];
@@ -189,7 +201,6 @@ export function computeChildAttachFrame(opts: {
   edgeRotation: Quat;
   reflection?: boolean;
   childDimensions: Vec3;
-  surfaceSnap?: boolean;
 }): ChildAttachFrame {
   const {
     parentPosition,
@@ -199,12 +210,9 @@ export function computeChildAttachFrame(opts: {
     edgeRotation,
     reflection,
     childDimensions,
-    surfaceSnap = true,
   } = opts;
 
-  let localPos: Vec3 = [...localAttach];
-  if (reflection) localPos = [-localPos[0], localPos[1], localPos[2]];
-  if (surfaceSnap) localPos = attachOnParentSurface(localPos, parentDimensions);
+  const localPos = hingeOffsetInParent(localAttach, reflection, parentDimensions);
 
   const worldOffset = localToWorld(parentRotation, localPos);
   const hingeWorld = addVec3(parentPosition, worldOffset);

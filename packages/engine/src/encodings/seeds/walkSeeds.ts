@@ -92,7 +92,7 @@ export class BipedWalkSeed extends MorphologySeed {
     };
 
     b.attach(nodes, torsoId, legLId, [-0.18, -0.35, 0]);
-    b.attach(nodes, torsoId, legRId, [0.18, -0.35, 0], true);
+    b.attach(nodes, torsoId, legRId, [0.18, -0.35, 0]);
     b.attach(nodes, legLId, footLId, [0, -0.28, 0.05]);
     b.attach(nodes, legRId, footRId, [0, -0.28, 0.05]);
     return { rootId: torsoId, nodes };
