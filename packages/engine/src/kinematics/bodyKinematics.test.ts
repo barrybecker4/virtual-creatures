@@ -34,6 +34,7 @@ describe('bodyKinematics', () => {
       parentDimensions: [0.4, 0.3, 0.4],
       localAttach: [0, -0.2, 0],
       edgeRotation: [0, 0, 0, 1],
+      childShape: 'capsule',
       childDimensions: [0.1, 0.3, 0.1],
     });
     const hingeToCom = Math.hypot(

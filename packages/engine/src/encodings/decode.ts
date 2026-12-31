@@ -90,6 +90,7 @@ export function decodeDirectGraph(genotype: Genotype): Phenotype {
         localAttach: localPos,
         edgeRotation: edge.transform.rotation,
         reflection: edge.reflection,
+        childShape: childNode.shape,
         childDimensions: childNode.dimensions,
       });
 

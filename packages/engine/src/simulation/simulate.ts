@@ -1,9 +1,13 @@
 import RAPIER from '@dimforge/rapier3d-compat';
 import { decode } from '../encodings/decode.js';
 import {
+  capsuleHalfHeight,
+  capsuleRadius,
   hingeToLocalAnchors,
   localPointToWorld,
   localToWorld,
+  mulQuat,
+  type Quat,
   rotateVec,
   worldToLocal,
 } from '../kinematics/bodyKinematics.js';
@@ -49,6 +53,8 @@ interface BodyHandle {
   shape: 'box' | 'capsule';
   dimensions: [number, number, number];
   body: RAPIER.RigidBody;
+  /** Rest orientation of the part, carried by its collider (see simulate). */
+  partRotation: Quat;
   joint?: RAPIER.ImpulseJoint;
   jointLimits: [number, number];
   neurons: Phenotype['controller']['joints'][0]['neurons'];
@@ -60,13 +66,17 @@ function createColliderDesc(
   density: number,
 ): RAPIER.ColliderDesc {
   if (shape === 'capsule') {
-    const radius = Math.max(dims[0], dims[2]) * 0.5;
-    const halfHeight = Math.max(0.05, dims[1] * 0.5 - radius);
-    return RAPIER.ColliderDesc.capsule(halfHeight, radius).setDensity(density);
+    return RAPIER.ColliderDesc.capsule(capsuleHalfHeight(dims), capsuleRadius(dims)).setDensity(density);
   }
   return RAPIER.ColliderDesc.cuboid(dims[0] * 0.5, dims[1] * 0.5, dims[2] * 0.5).setDensity(
     density,
   );
+}
+
+/** World orientation of the part's own axes (local Y = long axis). */
+function partWorldRotation(h: BodyHandle): Quat {
+  const r = h.body.rotation();
+  return mulQuat([r.x, r.y, r.z, r.w], h.partRotation);
 }
 
 /**
@@ -74,14 +84,10 @@ function createColliderDesc(
  * pointing along each body axis. Thin fins/paddles therefore make thrust
  * when they slap water face-on, and slip when they slice edge-on.
  */
-function applyHydrodynamicDrag(
-  body: RAPIER.RigidBody,
-  dims: [number, number, number],
-  submerged: number,
-): void {
+function applyHydrodynamicDrag(h: BodyHandle, submerged: number): void {
   if (submerged <= 0) return;
-  const rot = body.rotation();
-  const q: [number, number, number, number] = [rot.x, rot.y, rot.z, rot.w];
+  const { body, dimensions: dims } = h;
+  const q = partWorldRotation(h);
   const lin = body.linvel();
   const ang = body.angvel();
   const vLocal = worldToLocal(q, [lin.x, lin.y, lin.z]);
@@ -132,6 +138,8 @@ function ensureHingeRange(limits: [number, number], minSpan = 1.0): [number, num
   const mid = (lo + hi) * 0.5;
   return [mid - minSpan * 0.5, mid + minSpan * 0.5];
 }
+
+const IDENTITY_ROTATION: Quat = [0, 0, 0, 1];
 
 const JOINT_ERROR_EXPLODE = 0.35;
 const SPAN_MULT_EXPLODE = 2.2;
@@ -274,6 +282,9 @@ export async function simulate(opts: SimulateOptions): Promise<FitnessResult> {
   );
   opts.task.setupWorld?.(world);
 
+  // Rapier joints take one axis in both bodies' local frames and hold those frames
+  // aligned, so differently rotated bodies would snap together on the first step.
+  // Every body therefore starts unrotated and its collider carries the part rotation.
   const handles: BodyHandle[] = [];
   const byPartId = new Map<string, BodyHandle>();
 
@@ -283,7 +294,6 @@ export async function simulate(opts: SimulateOptions): Promise<FitnessResult> {
     const angDamp = water ? 0.28 : 0.35;
     const desc = RAPIER.RigidBodyDesc.dynamic()
       .setTranslation(...part.position)
-      .setRotation({ x: part.rotation[0], y: part.rotation[1], z: part.rotation[2], w: part.rotation[3] })
       .setCanSleep(false)
       .setLinearDamping(linDamp)
       .setAngularDamping(angDamp)
@@ -293,6 +303,8 @@ export async function simulate(opts: SimulateOptions): Promise<FitnessResult> {
     const body = world.createRigidBody(desc);
     const col = createColliderDesc(part.shape, part.dimensions, water ? 35 : 1.0);
     col.setFriction(water ? 0.15 : 0.9).setRestitution(0);
+    const [rx, ry, rz, rw] = part.rotation;
+    col.setRotation({ x: rx, y: ry, z: rz, w: rw });
     world.createCollider(col, body);
     body.setAdditionalSolverIterations(8);
 
@@ -301,6 +313,7 @@ export async function simulate(opts: SimulateOptions): Promise<FitnessResult> {
       shape: part.shape,
       dimensions: [...part.dimensions] as [number, number, number],
       body,
+      partRotation: part.rotation,
       jointLimits: part.joint?.limits ?? [-0.7, 0.7],
       neurons: part.neurons,
     };
@@ -318,18 +331,16 @@ export async function simulate(opts: SimulateOptions): Promise<FitnessResult> {
     const hingeWorld = part.joint.anchor;
     const anchors = hingeToLocalAnchors({
       parentCom: parentPart.position,
-      parentRotation: parentPart.rotation,
+      parentRotation: IDENTITY_ROTATION,
       childCom: part.position,
-      childRotation: part.rotation,
+      childRotation: IDENTITY_ROTATION,
       hingeWorld,
     });
     const anchorParent = anchors.parent;
     const anchorChild = anchors.child;
-    const axis = {
-      x: part.joint.axis[0],
-      y: part.joint.axis[1],
-      z: part.joint.axis[2],
-    };
+    // The gene's axis is in the limb's own frame (X/Z bend it, Y twists it)
+    const [ax, ay, az] = rotateVec(part.rotation, part.joint.axis);
+    const axis = { x: ax, y: ay, z: az };
 
     let jointDesc: RAPIER.JointData;
     if (part.joint.type === 'fixed') {
@@ -441,7 +452,7 @@ export async function simulate(opts: SimulateOptions): Promise<FitnessResult> {
         const submerged = Math.max(0, Math.min(1, (depth + 0.4) / 0.8));
         if (submerged > 0) {
           h.body.addForce({ x: 0, y: 9.81 * mass * submerged, z: 0 }, true);
-          applyHydrodynamicDrag(h.body, h.dimensions, submerged);
+          applyHydrodynamicDrag(h, submerged);
         }
         // Soft restoring force so they stay in the water column instead of launching out
         const targetY = 1.05;
@@ -529,13 +540,12 @@ export async function simulate(opts: SimulateOptions): Promise<FitnessResult> {
         t,
         parts: handles.map((h) => {
           const p = h.body.translation();
-          const r = h.body.rotation();
           return {
             id: h.partId,
             shape: h.shape,
             dimensions: h.dimensions,
             position: [p.x, p.y, p.z] as [number, number, number],
-            rotation: [r.x, r.y, r.z, r.w] as [number, number, number, number],
+            rotation: partWorldRotation(h),
           };
         }),
       });

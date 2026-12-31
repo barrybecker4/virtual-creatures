@@ -221,10 +221,11 @@ export class SnakeWalkSeed extends MorphologySeed {
       const osc = neurons.find((n) => n.kind === 'oscillator');
       if (osc) osc.frequency = freq;
       nodes[id] = b.node(id, 'capsule', [0.1, 0.2 + b.rng() * 0.06, 0.1], 'hinge', neurons);
-      nodes[id]!.joint.axis = [0, 1, 0]; // yaw undulation in horizontal plane
+      nodes[id]!.joint.axis = [1, 0, 0]; // vertical once laid along -X: yaw undulation
       nodes[id]!.joint.limits = [-0.7, 0.7];
       const spacing = -(nodes[prevId]!.dimensions[1] * 0.75);
-      b.attach(nodes, prevId, id, [spacing, 0, 0]);
+      // Off the back of the head, then tip to tail (a segment's own distal end is -Y)
+      b.attach(nodes, prevId, id, i === 0 ? [spacing, 0, 0] : [0, spacing, 0]);
       prevId = id;
     }
     return { rootId: headId, nodes };

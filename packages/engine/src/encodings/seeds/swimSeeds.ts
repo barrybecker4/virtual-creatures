@@ -7,6 +7,9 @@ export type SwimSeedKind = 'finned' | 'tail' | 'dual-paddle' | 'asym';
 
 const SWIM_SEEDS: SwimSeedKind[] = ['finned', 'tail', 'dual-paddle', 'asym'];
 
+// Fin and tail dimensions are [chord, length away from the body, thickness]: a limb's
+// local Y points out from its attachment.
+
 /** Horizontal torso, vertical tail paddle, and two side fins — a drag-based swimmer. */
 export class FinnedSwimSeed extends MorphologySeed {
   readonly template = 'swim-finned';
@@ -21,17 +24,17 @@ export class FinnedSwimSeed extends MorphologySeed {
     const tail = b.node(
       tailId,
       'box',
-      [0.28, 0.36, 0.08],
+      [0.36, 0.39, 0.08],
       'hinge',
       paddleNeurons(b.rng, 0, 0.9 + b.rng() * 0.2, 0.55 + b.rng() * 0.15),
     );
-    tail.joint.axis = [0, 1, 0];
+    tail.joint.axis = [1, 0, 0]; // vertical once laid along -X: side-to-side sweep
     tail.joint.limits = [-1.0, 1.0];
 
     const finL = b.node(
       finLId,
       'box',
-      [0.32, 0.05, 0.18],
+      [0.32, 0.23, 0.05],
       'hinge',
       paddleNeurons(b.rng, 0, 0.75 + b.rng() * 0.2, 0.55 + b.rng() * 0.15),
     );
@@ -41,7 +44,7 @@ export class FinnedSwimSeed extends MorphologySeed {
     const finR = b.node(
       finRId,
       'box',
-      [0.32, 0.05, 0.18],
+      [0.32, 0.23, 0.05],
       'hinge',
       paddleNeurons(b.rng, Math.PI, 0.75 + b.rng() * 0.2, 0.55 + b.rng() * 0.15),
     );
@@ -56,8 +59,8 @@ export class FinnedSwimSeed extends MorphologySeed {
     };
 
     b.attach(nodes, torsoId, tailId, [-0.4, 0, 0]);
-    b.attach(nodes, torsoId, finLId, [0.05, 0, 0.14]);
-    b.attach(nodes, torsoId, finRId, [0.05, 0, -0.14]);
+    b.attach(nodes, torsoId, finLId, [0, 0, 0.14]);
+    b.attach(nodes, torsoId, finRId, [0, 0, -0.14]);
     return { rootId: torsoId, nodes };
   }
 }
@@ -75,20 +78,20 @@ export class TailSwimSeed extends MorphologySeed {
     const mid = b.node(
       midId,
       'box',
-      [0.3, 0.28, 0.08],
+      [0.28, 0.35, 0.08],
       'hinge',
       paddleNeurons(b.rng, 0, 0.85 + b.rng() * 0.25, 0.55 + b.rng() * 0.12),
     );
-    mid.joint.axis = [0, 1, 0];
+    mid.joint.axis = [1, 0, 0];
     mid.joint.limits = [-1.1, 1.1];
     const tip = b.node(
       tipId,
       'box',
-      [0.22, 0.32, 0.06],
+      [0.32, 0.34, 0.06],
       'hinge',
       paddleNeurons(b.rng, Math.PI * 0.35, 0.9 + b.rng() * 0.2, 0.5 + b.rng() * 0.15),
     );
-    tip.joint.axis = [0, 1, 0];
+    tip.joint.axis = [1, 0, 0];
     tip.joint.limits = [-1.0, 1.0];
 
     const nodes: Record<string, BodyNode> = {
@@ -97,7 +100,7 @@ export class TailSwimSeed extends MorphologySeed {
       [tipId]: tip,
     };
     b.attach(nodes, torsoId, midId, [-0.35, 0, 0]);
-    b.attach(nodes, midId, tipId, [-0.28, 0, 0]);
+    b.attach(nodes, midId, tipId, [0, -0.28, 0]);
     return { rootId: torsoId, nodes };
   }
 }
@@ -115,7 +118,7 @@ export class DualPaddleSwimSeed extends MorphologySeed {
     const padL = b.node(
       padLId,
       'box',
-      [0.38, 0.04, 0.22],
+      [0.38, 0.25, 0.04],
       'hinge',
       paddleNeurons(b.rng, 0, 0.7 + b.rng() * 0.25, 0.5 + b.rng() * 0.15),
     );
@@ -124,7 +127,7 @@ export class DualPaddleSwimSeed extends MorphologySeed {
     const padR = b.node(
       padRId,
       'box',
-      [0.38, 0.04, 0.22],
+      [0.38, 0.25, 0.04],
       'hinge',
       paddleNeurons(b.rng, Math.PI, 0.7 + b.rng() * 0.25, 0.5 + b.rng() * 0.15),
     );
@@ -136,8 +139,8 @@ export class DualPaddleSwimSeed extends MorphologySeed {
       [padLId]: padL,
       [padRId]: padR,
     };
-    b.attach(nodes, torsoId, padLId, [0.05, 0, 0.18]);
-    b.attach(nodes, torsoId, padRId, [0.05, 0, -0.18], true);
+    b.attach(nodes, torsoId, padLId, [0, 0, 0.18]);
+    b.attach(nodes, torsoId, padRId, [0, 0, -0.18], true);
     return { rootId: torsoId, nodes };
   }
 }

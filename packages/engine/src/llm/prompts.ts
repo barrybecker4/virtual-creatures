@@ -122,6 +122,7 @@ export function buildMutationPrompt(genotype: Genotype, ctx: EvolutionContext): 
     `Parent fitness: ${parentFitness.length ? parentFitness.map((f) => f.toFixed(3)).join(', ') : 'unknown (new clone)'}`,
     `Population best this generation: ${bestRecent.toFixed(3)}`,
     ...hints,
+    `Geometry: each limb grows out from its attach point along the attach direction. Its local Y is its length (its own children attach distally at negative Y) and joint.axis is in the limb's own frame: X or Z bends the limb, Y only twists it. Fin dimensions are [chord, length, thickness].`,
     `Propose ONE edit: structural change and/or neuron tuning (frequency, phase, amplitude, dutyCycle). At most ${nodeCap} nodes.`,
     `Creature fitness trajectory: ${trailLabel}`,
     `High-fitness peers (ids + fitness): ${peers.map((p) => `${p.genotypeId.slice(0, 8)}=${p.scalarFitness.toFixed(3)}`).join(', ') || 'n/a'}`,

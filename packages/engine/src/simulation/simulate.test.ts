@@ -46,13 +46,13 @@ describe('rapier simulation', () => {
     expect(result.raw?.distance).toBeTypeOf('number');
   }, 30_000);
 
-  it('lets a finned seed produce net swim displacement', async () => {
+  it('lets a tail seed produce net swim displacement', async () => {
     await initRapier();
-    const g = createSeedSwimmer(createRng(3));
+    const g = createSeedTailSwimmer(createRng(4));
     const result = await evaluateGenotype(g, 'swim');
-    // Unevolved finned seeds only drift a few cm; the old 0.4 m bar was met by
-    // water forces accumulating across steps, not by paddling.
-    expect(result.raw?.distance ?? 0).toBeGreaterThan(0.02);
+    // Unevolved seeds are weak swimmers (tails manage ~10 cm, fins less); the old 0.4 m
+    // bar was met by water forces accumulating across steps, not by paddling.
+    expect(result.raw?.distance ?? 0).toBeGreaterThan(0.08);
     expect(result.raw?.height ?? 0).toBeGreaterThan(0.2);
   }, 30_000);
 

@@ -254,18 +254,21 @@ export class DirectGraphEditor {
         joint: {
           type: 'hinge',
           limits: [-0.8, 0.8],
-          axis: walkBias ? ([0, 1, 0] as [number, number, number]) : walkSwingAxis(this.ctx.rng),
+          axis: walkBias ? ([1, 0, 0] as [number, number, number]) : walkSwingAxis(this.ctx.rng),
         },
         children: [],
         neurons: limbNeurons(this.ctx.rng, walkBias, basePhase + i * 0.55),
       };
       this.data.nodes[id] = seg;
-      const alongX = walkBias && startId !== this.data.rootId ? true : this.ctx.rng() < 0.5;
+      const alongBody = walkBias && startId !== this.data.rootId ? true : this.ctx.rng() < 0.5;
       parent.children.push({
         childNodeId: id,
         transform: {
-          position: alongX
-            ? anteriorChainOffset(parent.dimensions)
+          // Off the root's back, but tip to tail along a limb (its distal end is -Y)
+          position: alongBody
+            ? parent.id === this.data.rootId
+              ? anteriorChainOffset(parent.dimensions)
+              : distalExtensionOffset(parent.dimensions)
             : suggestRandomAttachOffset(parent, walkBias, this.ctx.rng),
           rotation: [0, 0, 0, 1],
         },

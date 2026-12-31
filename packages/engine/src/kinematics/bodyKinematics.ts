@@ -183,6 +183,28 @@ export function defaultEdgeTransform(
 export const GRAFT_ATTACH_OFFSET: Vec3 = [0, -0.25, 0];
 export const GRAFT_ROOT_ATTACH_OFFSET: Vec3 = [0, -0.3, 0];
 
+/** Cylinder half-height of a capsule part, excluding its rounded caps. */
+export function capsuleHalfHeight(dims: Vec3): number {
+  return Math.max(0.05, dims[1] * 0.5 - capsuleRadius(dims));
+}
+
+export function capsuleRadius(dims: Vec3): number {
+  return Math.max(dims[0], dims[2]) * 0.5;
+}
+
+/** Distance from a part's centre to either end of its long axis (local Y). */
+export function longAxisHalfExtent(shape: BodyNode['shape'], dims: Vec3): number {
+  return shape === 'capsule' ? capsuleHalfHeight(dims) + capsuleRadius(dims) : dims[1] * 0.5;
+}
+
+/** Shortest rotation taking a limb's distal direction (local -Y) onto a unit direction. */
+export function rotationFromDistalAxis(dir: Vec3): Quat {
+  const w = 1 - dir[1];
+  if (w < 1e-6) return [1, 0, 0, 0]; // straight up: half turn about X
+  const len = Math.hypot(dir[2], dir[0], w);
+  return [-dir[2] / len, 0, dir[0] / len, w / len];
+}
+
 export interface ChildAttachFrame {
   hingeWorld: Vec3;
   childComWorld: Vec3;
@@ -191,7 +213,8 @@ export interface ChildAttachFrame {
 
 /**
  * Genotype edge → phenotype world frame.
- * Hinge sits at the attachment; child COM is offset along the limb axis.
+ * The limb's long axis (local Y, -Y distal) points along the attach direction, further
+ * turned by the edge rotation, and its near end sits exactly on the hinge.
  */
 export function computeChildAttachFrame(opts: {
   parentPosition: Vec3;
@@ -200,26 +223,21 @@ export function computeChildAttachFrame(opts: {
   localAttach: Vec3;
   edgeRotation: Quat;
   reflection?: boolean;
+  childShape: BodyNode['shape'];
   childDimensions: Vec3;
 }): ChildAttachFrame {
-  const {
-    parentPosition,
-    parentRotation,
-    parentDimensions,
-    localAttach,
-    edgeRotation,
-    reflection,
-    childDimensions,
-  } = opts;
-
-  const localPos = hingeOffsetInParent(localAttach, reflection, parentDimensions);
-
-  const worldOffset = localToWorld(parentRotation, localPos);
-  const hingeWorld = addVec3(parentPosition, worldOffset);
-  const dir = normalizeVec3(worldOffset);
-  const along = Math.max(childDimensions[1] * 0.55 + 0.05, 0.14);
-  const childComWorld = addVec3(hingeWorld, [dir[0] * along, dir[1] * along, dir[2] * along]);
-  const childRotation = mulQuat(parentRotation, edgeRotation);
+  const hingeLocal = hingeOffsetInParent(
+    opts.localAttach,
+    opts.reflection,
+    opts.parentDimensions,
+  );
+  const hingeWorld = addVec3(opts.parentPosition, localToWorld(opts.parentRotation, hingeLocal));
+  const childRotation = mulQuat(
+    mulQuat(opts.parentRotation, rotationFromDistalAxis(normalizeVec3(hingeLocal))),
+    opts.edgeRotation,
+  );
+  const reach = longAxisHalfExtent(opts.childShape, opts.childDimensions);
+  const childComWorld = addVec3(hingeWorld, localToWorld(childRotation, [0, -reach, 0]));
 
   return { hingeWorld, childComWorld, childRotation };
 }
