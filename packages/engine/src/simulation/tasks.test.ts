@@ -149,11 +149,6 @@ describe('walkTask scoring', () => {
       walkTask.score(baseState({ ...walk, initialComPosition: [0, 0.7, 0] })).scalarFitness,
     );
   });
-
-  it('uses Distance × Limb count behavior axes', () => {
-    expect(walkTask.behaviorSpace.axes[0].name).toBe('Distance');
-    expect(walkTask.behaviorSpace.axes[1].name).toBe('Limb count');
-  });
 });
 
 describe('climbTask scoring', () => {

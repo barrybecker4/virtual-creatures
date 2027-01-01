@@ -8,22 +8,10 @@ export interface TaskScore {
   raw?: Record<string, number>;
 }
 
-export interface BehaviorAxis {
-  name: string;
-  range: [number, number];
-}
-
-/** 2D MAP-Elites feature space for a task. */
-export interface BehaviorSpace {
-  binsPerDim: number;
-  axes: [BehaviorAxis, BehaviorAxis];
-}
-
 export interface TaskDefinition {
   id: string;
   description: string;
   environment: 'land' | 'water';
-  behaviorSpace: BehaviorSpace;
   score: (state: SimulationState) => TaskScore;
   /** Optional Rapier world extras (stairs, obstacles). Receives RAPIER.World. */
   setupWorld?: (world: unknown) => void;
@@ -54,13 +42,6 @@ export const walkTask: TaskDefinition = {
   description:
     'Maximize COM travel via limbed gait on land (any leg count; penalize roll / stand-wobble)',
   environment: 'land',
-  behaviorSpace: {
-    binsPerDim: 10,
-    axes: [
-      { name: 'Distance', range: [0, 8] },
-      { name: 'Limb count', range: [0, 20] },
-    ],
-  },
   score: (state) => {
     const dx = state.comPosition[0] - state.initialComPosition[0];
     const dz = state.comPosition[2] - state.initialComPosition[2];
@@ -146,13 +127,6 @@ export const jumpTask: TaskDefinition = {
   stall: { minSeconds: 3, minProgress: 0.02, cycles: 1 },
   description: 'Maximize how far the center of mass rises above its standing start',
   environment: 'land',
-  behaviorSpace: {
-    binsPerDim: 10,
-    axes: [
-      { name: 'Height gained', range: [0, 1.5] },
-      { name: 'Path length', range: [0, 25] },
-    ],
-  },
   score: (state) => {
     const peak = Math.max(0, state.maxComHeight - state.initialComPosition[1]);
     const raw = {
@@ -178,13 +152,6 @@ export const reachTask: TaskDefinition = {
   id: 'reach',
   description: 'Minimize COM distance to a target at (3, 1, 0)',
   environment: 'land',
-  behaviorSpace: {
-    binsPerDim: 10,
-    axes: [
-      { name: 'Dist. to target', range: [0, 5] },
-      { name: 'Peak height', range: [0, 1.5] },
-    ],
-  },
   score: (state) => {
     const target: [number, number, number] = [3, 1, 0];
     const d = Math.hypot(
@@ -248,13 +215,6 @@ export const climbTask: TaskDefinition = {
   description:
     'Climb the staircase — shaped fitness (approach → height on treads → summit); height dominates once on stairs',
   environment: 'land',
-  behaviorSpace: {
-    binsPerDim: 10,
-    axes: [
-      { name: 'Peak height', range: [0, 2] },
-      { name: 'Dist. to target', range: [0, 8] },
-    ],
-  },
   score: (state) => {
     const [tx, ty, tz] = CLIMB_TARGET;
     const [comX, cy, cz] = state.comPosition;
@@ -344,13 +304,6 @@ export const swimTask: TaskDefinition = {
   id: 'swim',
   description: 'Maximize COM horizontal displacement while staying submerged (water world)',
   environment: 'water',
-  behaviorSpace: {
-    binsPerDim: 10,
-    axes: [
-      { name: 'Distance', range: [0, 8] },
-      { name: 'Depth (y)', range: [0, 2.5] },
-    ],
-  },
   score: (state) => {
     const dx = state.comPosition[0] - state.initialComPosition[0];
     const dz = state.comPosition[2] - state.initialComPosition[2];

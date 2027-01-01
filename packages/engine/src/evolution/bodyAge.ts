@@ -30,7 +30,7 @@ export function sameBody(a: Genotype, b: Genotype): boolean {
  * older than the parent's if that body came through intact and otherwise new.
  */
 export function asNewborn(child: Genotype, parent: Genotype): Genotype {
-  const { elitePreserved: _e, learning: _l, ...metadata } = child.metadata ?? {};
+  const { elitePreserved: _e, learning: _l, scoreToBeat: _s, ...metadata } = child.metadata ?? {};
   return {
     ...child,
     metadata: { ...metadata, bodyAge: sameBody(child, parent) ? bodyAge(parent) + 1 : 0 },

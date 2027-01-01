@@ -25,7 +25,8 @@ export interface LearnOptions {
   pGlobalLinked: number;
   /** The same for a grown body, whose every movement gene is shared by many joints. */
   pGlobalShared: number;
-  /** After `giveUpAfter` tries, stop if still below this share of the parent's score. */
+  /** After `giveUpAfter` tries, stop if still below this share of the parent's score, or of
+   * the score it has to beat (`metadata.scoreToBeat`). */
   giveUpBelow: number;
   giveUpAfter: number;
 }
@@ -147,8 +148,8 @@ export async function learnController(
 
   const before = best.fitness.scalarFitness;
   const rng = createRng(seedFromId(genotype.id));
-  const parentScore = genotype.metadata?.parentFitness;
-  const hopeless = typeof parentScore === 'number' ? parentScore * options.giveUpBelow : 0;
+  const goal = genotype.metadata?.scoreToBeat ?? genotype.metadata?.parentFitness;
+  const hopeless = typeof goal === 'number' ? goal * options.giveUpBelow : 0;
   let size = options.initialStep;
   let used = 0;
   while (used < tries) {

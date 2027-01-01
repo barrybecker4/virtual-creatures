@@ -1,7 +1,8 @@
 import { createSeedCppn } from '../encodings/cppn.js';
 import { createSeedDevelopmental } from '../encodings/developmental/seeds.js';
 import { createSeedDirectGraph } from '../encodings/directGraph.js';
-import { MapElitesAlgorithm, SimpleGenerationalGA, type ArchiveSnapshot } from './algorithms.js';
+import { SimpleGenerationalGA } from './algorithms.js';
+import { MapElitesAlgorithm, type ArchiveSnapshot } from './mapElites.js';
 import { RandomMutation } from '../operators/randomMutation.js';
 import { NoveltySearchSelection, TournamentSelection } from '../operators/selection.js';
 import { SubtreeCrossover } from '../operators/subtreeCrossover.js';
@@ -149,10 +150,9 @@ export function resolveStrategies(config: RunConfig): {
   const selection: SelectionStrategy =
     config.selection === 'novelty' ? new NoveltySearchSelection() : new TournamentSelection(3);
 
-  const task = getTask(config.taskId);
   const algorithm: EvolutionAlgorithm =
     config.algorithm === 'map-elites'
-      ? new MapElitesAlgorithm(task.behaviorSpace)
+      ? new MapElitesAlgorithm(practiceTries(config) > 0)
       : new SimpleGenerationalGA(0.6, 2, 0.15, practiceTries(config) > 0 ? SURVIVOR_FRACTION : 0);
 
   return { mutation, crossover, selection, algorithm };
@@ -212,6 +212,29 @@ export async function evaluatePopulation(
   return scored;
 }
 
+/** Starts used to confirm a score, in metres above the usual one. */
+const RETEST_LIFTS = [0.004, 0.008] as const;
+/** A retest this close to the first score settles it. */
+const RETEST_AGREES = 0.1;
+
+/**
+ * Test contenders again from a slightly different start, and once more if the two scores
+ * disagree. Each is then judged by the lower of two scores or the middle one of three.
+ */
+async function confirmScores(contenders: ScoredGenotype[], taskId: string, evaluator: Evaluator): Promise<void> {
+  const from = async (c: ScoredGenotype, lift: number) =>
+    (await evaluator.retest(c.genotype, taskId, lift)).fitness.scalarFitness;
+  await mapPool(contenders, evaluator.concurrency, async (c) => {
+    const firstScore = c.fitness.scalarFitness;
+    const scores = [firstScore, await from(c, RETEST_LIFTS[0])];
+    const agree = Math.abs(scores[1]! - firstScore) <= RETEST_AGREES * firstScore;
+    if (!agree) scores.push(await from(c, RETEST_LIFTS[1]));
+    scores.sort((a, b) => a - b);
+    const settled = agree ? scores[0]! : scores[1]!;
+    c.fitness = { ...c.fitness, scalarFitness: settled, raw: { ...c.fitness.raw, firstScore } };
+  });
+}
+
 function cloneEliteSeed(elite: Genotype, rng: () => number): Genotype {
   const clone = structuredClone(elite);
   const originalId = elite.id;
@@ -220,6 +243,7 @@ function cloneEliteSeed(elite: Genotype, rng: () => number): Genotype {
     parentFitness: _p,
     lineageBest: _b,
     lineagePeakFitness: _k,
+    scoreToBeat: _s,
     elitePreserved: _e,
     learning: _l,
     bodyAge: _a,
@@ -305,10 +329,13 @@ export async function runEvolution(config: RunConfig): Promise<{
   const runId = resume?.runId ?? config.runId ?? uuid(rng);
   const task = getTask(config.taskId);
   const ops = resolveStrategies(config);
+  const zoo = ops.algorithm instanceof MapElitesAlgorithm ? ops.algorithm : undefined;
+  /** A zoo breeds from its winners without putting them through each generation again. */
+  const fittest = (population: ScoredGenotype[]) =>
+    zoo?.winners()[0] ??
+    population.reduce((a, b) => (a.fitness.scalarFitness >= b.fitness.scalarFitness ? a : b));
 
-  if (ops.algorithm instanceof MapElitesAlgorithm && resume?.archive) {
-    ops.algorithm.loadSnapshot(resume.archive);
-  }
+  if (resume?.archive) zoo?.loadSnapshot(resume.archive);
 
   let genotypes: Genotype[] = resume
     ? [...(resume.genotypes ?? [])]
@@ -336,9 +363,7 @@ export async function runEvolution(config: RunConfig): Promise<{
       population,
     });
     if (!decision || decision === 'stop') {
-      const best = population.reduce((a, b) =>
-        a.fitness.scalarFitness >= b.fitness.scalarFitness ? a : b,
-      );
+      const best = fittest(population);
       return { runId, history, finalPopulation: population, best };
     }
     population = applyHumanRatings(population, decision.ratings, decision.blend);
@@ -354,16 +379,12 @@ export async function runEvolution(config: RunConfig): Promise<{
     };
     genotypes = await ops.algorithm.runGeneration(population, ops, ctx);
     startGen = completedGen + 1;
-    let archive: ArchiveSnapshot | undefined;
-    if (ops.algorithm instanceof MapElitesAlgorithm) {
-      archive = ops.algorithm.snapshot();
-    }
     await emitCheckpoint({
       runId,
       nextGeneration: startGen,
       genotypes,
       populationHistory: history,
-      archive,
+      archive: zoo?.snapshot(),
       rngState: rngStateOf(rng),
     });
   }
@@ -375,9 +396,10 @@ export async function runEvolution(config: RunConfig): Promise<{
       survivorTries: Math.min(SURVIVOR_TRIES, practiceTries(config)),
       onScored: (done) =>
         config.onProgress?.({ generation: gen, done, total: genotypes.length }),
-      recordBestReplay:
-        !!config.recordBestReplay && (config.interactive || gen === config.generations - 1),
     });
+    if (zoo) {
+      await confirmScores(zoo.contenders(population), config.taskId, config.evaluator ?? inProcessEvaluator);
+    }
     // Refresh lineageBest / lineagePeakFitness after scoring so LLM prompts stay current
     for (const p of population) {
       const fit = p.fitness.scalarFitness;
@@ -392,15 +414,11 @@ export async function runEvolution(config: RunConfig): Promise<{
     }
     history.push(population.map((p) => stripReplay(p.fitness)));
 
-    const best = population.reduce((a, b) =>
-      a.fitness.scalarFitness >= b.fitness.scalarFitness ? a : b,
-    );
-
-    let archive: ArchiveSnapshot | undefined;
-    if (ops.algorithm instanceof MapElitesAlgorithm) {
-      ops.algorithm.ingest(population);
-      archive = ops.algorithm.snapshot();
-    }
+    zoo?.ingest(population, gen);
+    const archive = zoo?.snapshot();
+    const best = fittest(population);
+    const show = !!config.recordBestReplay && (config.interactive || gen === config.generations - 1);
+    if (show && !best.fitness.replay) best.fitness = await withReplay(best, config.taskId);
 
     await config.onGeneration?.({ generation: gen, population, best, archive });
 
@@ -436,9 +454,6 @@ export async function runEvolution(config: RunConfig): Promise<{
     };
     genotypes = await ops.algorithm.runGeneration(population, ops, ctx);
 
-    if (ops.algorithm instanceof MapElitesAlgorithm) {
-      archive = ops.algorithm.snapshot();
-    }
     await emitCheckpoint({
       runId,
       nextGeneration: gen + 1,
@@ -451,17 +466,13 @@ export async function runEvolution(config: RunConfig): Promise<{
 
   // Ensure last gen has replay if requested
   if (config.recordBestReplay && population.length) {
-    const best = population.reduce((a, b) =>
-      a.fitness.scalarFitness >= b.fitness.scalarFitness ? a : b,
-    );
+    const best = fittest(population);
     if (!best.fitness.replay) {
       best.fitness = await withReplay(best, config.taskId);
     }
   }
 
-  const best = population.reduce((a, b) =>
-    a.fitness.scalarFitness >= b.fitness.scalarFitness ? a : b,
-  );
+  const best = fittest(population);
 
   return { runId, history, finalPopulation: population, best };
 }

@@ -11,6 +11,8 @@ export interface Evaluator {
    * creature as practised: same id and body, with whatever controller it learned.
    */
   evaluate(genotype: Genotype, taskId: string, tries?: number): Promise<ScoredGenotype>;
+  /** Score it once more as it is, from a start that is higher by `startLift` metres. */
+  retest(genotype: Genotype, taskId: string, startLift: number): Promise<ScoredGenotype>;
   /** Release any workers. The evaluator must not be used afterwards. */
   dispose(): void;
 }
@@ -20,6 +22,10 @@ export const inProcessEvaluator: Evaluator = {
   concurrency: 1,
   evaluate: (genotype, taskId, tries = 0) =>
     learnController(genotype, tries, (g) => evaluateGenotype(g, taskId, { recordReplay: false })),
+  retest: async (genotype, taskId, startLift) => ({
+    genotype,
+    fitness: await evaluateGenotype(genotype, taskId, { recordReplay: false, startLift }),
+  }),
   dispose: () => {},
 };
 
@@ -27,14 +33,22 @@ export interface EvaluationRequest {
   genotype: Genotype;
   taskId: string;
   tries?: number;
+  /** Set to retest instead. */
+  startLift?: number;
 }
 
 export type EvaluationReply = { result: ScoredGenotype } | { error: string };
 
+function answer({ genotype, taskId, tries, startLift }: EvaluationRequest): Promise<ScoredGenotype> {
+  return startLift === undefined
+    ? inProcessEvaluator.evaluate(genotype, taskId, tries)
+    : inProcessEvaluator.retest(genotype, taskId, startLift);
+}
+
 /** Worker side of the pool: score one request. Never throws. */
 export async function answerEvaluationRequest(request: EvaluationRequest): Promise<EvaluationReply> {
   try {
-    return { result: await inProcessEvaluator.evaluate(request.genotype, request.taskId, request.tries) };
+    return { result: await answer(request) };
   } catch (err) {
     return { error: err instanceof Error ? err.message : String(err) };
   }
@@ -78,9 +92,17 @@ export class WorkerPoolEvaluator implements Evaluator {
   }
 
   evaluate(genotype: Genotype, taskId: string, tries = 0): Promise<ScoredGenotype> {
+    return this.submit({ genotype, taskId, tries });
+  }
+
+  retest(genotype: Genotype, taskId: string, startLift: number): Promise<ScoredGenotype> {
+    return this.submit({ genotype, taskId, startLift });
+  }
+
+  private submit(request: EvaluationRequest): Promise<ScoredGenotype> {
     if (this.disposed) return Promise.reject(new Error('Evaluator disposed'));
     return new Promise((resolve, reject) => {
-      this.queue.push({ genotype, taskId, tries, resolve, reject });
+      this.queue.push({ ...request, resolve, reject });
       this.dispatch();
     });
   }
@@ -103,7 +125,8 @@ export class WorkerPoolEvaluator implements Evaluator {
       }
       const job = this.queue.shift()!;
       this.busy.set(worker, job);
-      worker.post({ genotype: job.genotype, taskId: job.taskId, tries: job.tries });
+      const { resolve: _r, reject: _j, ...request } = job;
+      worker.post(request);
     }
   }
 
@@ -140,6 +163,6 @@ export class WorkerPoolEvaluator implements Evaluator {
   }
 
   private runHere(job: Job): void {
-    inProcessEvaluator.evaluate(job.genotype, job.taskId, job.tries).then(job.resolve, job.reject);
+    answer(job).then(job.resolve, job.reject);
   }
 }

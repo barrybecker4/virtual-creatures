@@ -50,6 +50,8 @@ export interface SimulateOptions {
   recordReplay?: boolean;
   /** Stop creatures that are going nowhere (default true; replays always run in full). */
   earlyExit?: boolean;
+  /** Start this much higher (m), to see whether a score survives a slightly different start. */
+  startLift?: number;
   /** Record every Nth frame when replaying */
   replayStride?: number;
 }
@@ -347,8 +349,9 @@ export async function simulate(opts: SimulateOptions): Promise<FitnessResult> {
     // High ang damping made every assembly look like a glued rigid blob
     const linDamp = water ? 0.12 : 0.18;
     const angDamp = water ? 0.28 : 0.35;
+    const [x, y, z] = part.position;
     const desc = RAPIER.RigidBodyDesc.dynamic()
-      .setTranslation(...part.position)
+      .setTranslation(x, y + (opts.startLift ?? 0), z)
       .setCanSleep(false)
       .setLinearDamping(linDamp)
       .setAngularDamping(angDamp);

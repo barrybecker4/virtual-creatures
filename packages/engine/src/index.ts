@@ -29,7 +29,6 @@ export { describeRhythm } from './encodings/describeRhythm.js';
 export { createSeedCppn, asCppn, evaluateCppn } from './encodings/cppn.js';
 export { decode, decodeDirectGraph, decodeCppn } from './encodings/decode.js';
 export { walkTask, jumpTask, reachTask, swimTask, climbTask, getTask, TASKS } from './simulation/tasks.js';
-export type { BehaviorSpace, BehaviorAxis } from './simulation/tasks.js';
 export {
   SWIM_SURFACE_Y,
   CLIMB_STEP_RISE,
@@ -55,8 +54,11 @@ export { SubtreeCrossover } from './operators/subtreeCrossover.js';
 export { TournamentSelection, NoveltySearchSelection } from './operators/selection.js';
 export { applyHumanRatings } from './operators/humanFitness.js';
 export type { HumanRatings } from './operators/humanFitness.js';
-export { SimpleGenerationalGA, MapElitesAlgorithm } from './evolution/algorithms.js';
-export type { ArchiveSnapshot, ArchiveCellSnapshot } from './evolution/algorithms.js';
+export { SimpleGenerationalGA } from './evolution/algorithms.js';
+export { MapElitesAlgorithm } from './evolution/mapElites.js';
+export type { ArchiveSnapshot, ArchiveCellSnapshot } from './evolution/mapElites.js';
+export { BUILDS, LIMB_KINDS, limbKindsFor, nicheKey, nicheLabel, nicheOf } from './evolution/niches.js';
+export type { Build, LimbKind, Niche } from './evolution/niches.js';
 export {
   answerEvaluationRequest,
   inProcessEvaluator,

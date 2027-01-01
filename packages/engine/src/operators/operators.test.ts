@@ -5,8 +5,7 @@ import { decode } from '../encodings/decode.js';
 import { RandomMutation } from '../operators/randomMutation.js';
 import { SubtreeCrossover } from '../operators/subtreeCrossover.js';
 import { TournamentSelection } from '../operators/selection.js';
-import { SimpleGenerationalGA, MapElitesAlgorithm } from '../evolution/algorithms.js';
-import { walkTask } from '../simulation/tasks.js';
+import { SimpleGenerationalGA } from '../evolution/algorithms.js';
 import { createRng } from '../util/rng.js';
 import type { EvolutionContext, FitnessResult, ScoredGenotype } from '../types.js';
 import { applyLLMEdit, plateauMacroProbability } from '../llm/llmGuided.js';
@@ -160,44 +159,6 @@ describe('generational GA', () => {
       ctx(1, 0),
     );
     expect(next).toHaveLength(6);
-  });
-});
-
-describe('MAP-Elites', () => {
-  it('keeps the fitter occupant of a behavior cell', () => {
-    const map = new MapElitesAlgorithm(walkTask.behaviorSpace);
-    const weak: ScoredGenotype = {
-      genotype: createSeedDirectGraph(createRng(1)),
-      fitness: { genotypeId: 'a', scalarFitness: 1, behaviorDescriptor: [2, 0.12] },
-    };
-    const strong: ScoredGenotype = {
-      genotype: createSeedDirectGraph(createRng(2)),
-      fitness: { genotypeId: 'b', scalarFitness: 4, behaviorDescriptor: [2.1, 0.13] },
-    };
-    map.ingest([weak]);
-    map.ingest([strong]);
-    const snap = map.snapshot();
-    expect(snap.occupied).toBe(1);
-    expect(snap.cells[0]!.fitness).toBe(4);
-    expect(snap.cells[0]!.genotype.id).toBe(strong.genotype.id);
-  });
-
-  it('places distinct behaviors in different cells', () => {
-    const map = new MapElitesAlgorithm(walkTask.behaviorSpace);
-    map.ingest([
-      {
-        genotype: createSeedDirectGraph(createRng(1)),
-        fitness: { genotypeId: 'a', scalarFitness: 1, behaviorDescriptor: [0.5, 0.02] },
-      },
-      {
-        genotype: createSeedDirectGraph(createRng(2)),
-        fitness: { genotypeId: 'b', scalarFitness: 1, behaviorDescriptor: [10, 0.35] },
-      },
-    ]);
-    const snap = map.snapshot();
-    expect(snap.occupied).toBe(2);
-    expect(snap.axes[0].name).toBe('Distance');
-    expect(snap.axes[1].name).toBe('Limb count');
   });
 });
 
