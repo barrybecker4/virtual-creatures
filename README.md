@@ -1,6 +1,7 @@
 # Evolving Virtual Creatures
 
 TypeScript system inspired by Karl Sims' *Evolving Virtual Creatures* (1994), with bodies grown from developmental genes, practice before judging, a zoo of body kinds (MAP-Elites), and **LLM-guided genotype mutation/crossover** as pluggable strategies alongside classic GA operators.
+![Best creature of each body kind, walking on its plot](docs/virtual-creatures-zoo.gif)
 
 ## Packages
 
@@ -55,7 +56,7 @@ The worker must be running (`pnpm dev:worker`, port **8791**) with `ANTHROPIC_AP
 
 **Skin:** creatures are drawn with one smooth skin over the simple shapes the physics uses. Grown bodies also inherit their colours, markings, glow and eyes, which never affect scores; rate creatures in interactive mode to breed for looks. The **Skin** button in the viewer switches to the physics shapes. CPPN bodies are always shown as blocks.
 
-**Zoo of body kinds (`map-elites` algorithm):** bodies are sorted by what they look like, not by how they score: how their limbs are arranged (none, 1 pair, 2 pairs, 3–4 pairs, 5+ pairs, or a ring) and their build (compact, long or slender). Each kind keeps its best creature and every kind gets its turn to breed, so one successful body plan cannot crowd out the rest. A would-be winner is tested again from a slightly different start, so that one lucky run cannot hold a place. The Run page shows up to 16 winners moving side by side; click one to open it, or press **Race** (walk and swim) to start the best 8 from one line. CPPN bodies have no limbs to sort by, so they go by number of blocks. This is the default. With `generational` ("One population") every creature competes with every other: top scores are usually somewhat higher, but one kind of body tends to take over.
+**Zoo of body kinds (`map-elites` algorithm):** bodies are sorted by what they look like, not by how they score: how their limbs are arranged (none, 1 pair, 2 pairs, 3–4 pairs, 5+ pairs, or a ring) and their build (compact, long or slender). Each kind keeps its best creature and every kind gets its turn to breed, so one successful body plan cannot crowd out the rest. A would-be winner is tested again from a slightly different start, so that one lucky run cannot hold a place. Jumpers and swimmers are also rechecked in time steps four times as fine, because some owe their score to the coarse steps that keep evolution fast. The Run page shows up to 16 winners moving side by side; click one to open it, or press **Race** (walk and swim) to start the best 8 from one line. CPPN bodies have no limbs to sort by, so they go by number of blocks. This is the default. With `generational` ("One population") every creature competes with every other: top scores are usually somewhat higher, but one kind of body tends to take over.
 
 **Gallery / Elites playback:** favoriting stores the full genotype + task so `/gallery` and `/elites` can re-simulate and animate any saved creature. Re-run `pnpm db:migrate:local` after pulling (includes gallery `genotype_json` / `task_id` columns). Legacy gallery rows without a genotype must be re-favorited to play.
 
