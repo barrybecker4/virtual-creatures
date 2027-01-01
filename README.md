@@ -1,6 +1,9 @@
 # Evolving Virtual Creatures
 
 TypeScript system inspired by Karl Sims' *Evolving Virtual Creatures* (1994), with bodies grown from developmental genes, practice before judging, a zoo of body kinds (MAP-Elites), and **LLM-guided genotype mutation/crossover** as pluggable strategies alongside classic GA operators.
+
+**Live app:** [https://virtual-creatures.pages.dev/](https://virtual-creatures.pages.dev/)
+
 ![Best creature of each body kind, walking on its plot](docs/virtual-creatures-zoo.gif)
 
 ## Packages
