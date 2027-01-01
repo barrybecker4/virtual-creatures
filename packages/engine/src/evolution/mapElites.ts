@@ -10,7 +10,9 @@ import type {
 import { createSeedCppn } from '../encodings/cppn.js';
 import { createImmigrantSeed } from '../encodings/directGraph.js';
 import { uuid } from '../util/rng.js';
+import { withoutLlmNotes } from '../llm/notes.js';
 import { asNewborn, selectSurvivors } from './bodyAge.js';
+import { breed } from './breed.js';
 import { nicheKey, nicheOf, type Niche } from './niches.js';
 
 export interface ArchiveCellSnapshot extends Niche {
@@ -169,34 +171,34 @@ export class MapElitesAlgorithm implements EvolutionAlgorithm {
     // Stars steer who breeds, not who holds a place in the zoo, which goes by score alone
     const rated = population.some((p) => (p.fitness.raw?.humanRating ?? 0) > 0);
     const chosen = rated ? ops.selection.select(population, n * 2, ctx) : [];
-    const parent = () =>
+    const parent = (rng: () => number) =>
       rated ? chosen[Math.floor(rng() * chosen.length)]! : this.pickParent(ctx.generation, rng);
 
     const next: Genotype[] = [];
     const newcomers = Math.round(n * this.options.newcomers);
     const polished = this.practises ? Math.round(n * this.options.polish) : 0;
 
-    while (next.length < n - newcomers) {
-      const p1 = parent();
+    const children = await breed(n - newcomers, ops, ctx, async (i, ctx) => {
+      const { rng } = ctx;
+      const p1 = parent(rng);
       const copy: Genotype = {
         ...structuredClone(p1.genotype),
         id: uuid(rng),
         parentIds: [p1.genotype.id],
         generation: ctx.generation + 1,
+        metadata: withoutLlmNotes(p1.genotype.metadata),
       };
-      if (next.length < polished) {
-        next.push(this.withRival(asNewborn(copy, p1.genotype)));
-        continue;
-      }
-      const p2 = rng() < this.options.crossoverRate ? parent() : undefined;
+      if (i < polished) return this.withRival(asNewborn(copy, p1.genotype));
+      const p2 = rng() < this.options.crossoverRate ? parent(rng) : undefined;
       const child = p2 ? await ops.crossover.crossover(p1.genotype, p2.genotype, ctx) : copy;
       const best = p1.fitness.scalarFitness;
       child.metadata = { ...child.metadata, parentFitness: best, lineageBest: best, lineagePeakFitness: best };
       const mutant = await ops.mutation.mutate(child, ctx);
       // Name the real parents, not the unmutated child in between
       const parentIds = [p1, ...(p2 ? [p2] : [])].map((p) => p.genotype.id);
-      next.push(this.withRival(asNewborn({ ...mutant, parentIds }, p1.genotype)));
-    }
+      return this.withRival(asNewborn({ ...mutant, parentIds }, p1.genotype));
+    });
+    next.push(...children);
     while (next.length < n) {
       const seedTask = ctx.taskId === 'swim' ? 'swim' : 'walk';
       // A newcomer of another encoding would fill places that this run's own bodies never compete for

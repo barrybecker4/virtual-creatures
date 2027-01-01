@@ -1,41 +1,64 @@
-import type { LLMGenotypeEdit } from '@vc/shared';
+import type { LLMEditKind, LLMEdits } from '@vc/shared';
 import type { CrossoverStrategy, EvolutionContext, Genotype, MutationStrategy } from '../types.js';
+import { applyGeneCross, applyGeneEdit } from './geneEdit.js';
 import { applyLLMEdit } from './genotypeEdit.js';
-import type { EvolutionLLMClient } from './port.js';
-import { buildCrossoverPrompt, buildMutationPrompt } from './prompts.js';
+import type { EvolutionLLMClient, LLMReply } from './port.js';
+import { buildCrossoverPrompt, buildGeneCrossPrompt, buildGenePrompt, buildMutationPrompt } from './prompts.js';
+import type { LLMSession } from './session.js';
 
+/** Asks the model for an edit; `fallback` stands in whenever that comes to nothing. */
 export class LLMGuidedMutation implements MutationStrategy {
   readonly name = 'llm-guided';
+  readonly waits = true;
 
-  constructor(private client: EvolutionLLMClient) {}
+  constructor(
+    private readonly session: LLMSession,
+    private readonly fallback: MutationStrategy,
+  ) {}
 
   async mutate(genotype: Genotype, ctx: EvolutionContext): Promise<Genotype> {
-    if (genotype.encoding !== 'direct-graph') {
-      throw new Error(
-        'LLM-guided mutation requires direct-graph encoding. Use random mutation with other encodings, or switch encoding to direct-graph.',
+    const { session } = this;
+    let edited: Genotype | undefined;
+    if (genotype.encoding === 'developmental') {
+      edited = await session.edit('genes', buildGenePrompt(genotype, ctx, session.outcomes), (edit) =>
+        applyGeneEdit(genotype, edit, ctx),
       );
+    } else if (genotype.encoding === 'direct-graph') {
+      edited = await session.edit('body', buildMutationPrompt(genotype, ctx, session.outcomes), (edit) =>
+        applyLLMEdit(genotype, edit, ctx),
+      );
+    } else {
+      throw new Error('LLM-guided mutation does not support CPPN bodies. Use random mutation with them.');
     }
-    const prompt = buildMutationPrompt(genotype, ctx);
-    const edit = await this.client.requestGenotypeEdit(prompt);
-    return applyLLMEdit(genotype, edit, ctx);
+    return edited ?? this.fallback.mutate(genotype, ctx);
   }
 }
 
 export class LLMGuidedCrossover implements CrossoverStrategy {
   readonly name = 'llm-guided';
+  readonly waits = true;
 
-  constructor(private client: EvolutionLLMClient) {}
+  constructor(
+    private readonly session: LLMSession,
+    private readonly fallback: CrossoverStrategy,
+  ) {}
 
   async crossover(a: Genotype, b: Genotype, ctx: EvolutionContext): Promise<Genotype> {
-    if (a.encoding !== 'direct-graph' || b.encoding !== 'direct-graph') {
-      throw new Error(
-        'LLM-guided crossover requires direct-graph encoding. Use subtree crossover with other encodings, or switch encoding to direct-graph.',
-      );
+    const { session } = this;
+    let child: Genotype | undefined;
+    if (a.encoding === 'cppn' || b.encoding === 'cppn') {
+      throw new Error('LLM-guided crossover does not support CPPN bodies. Use subtree crossover with them.');
     }
-    const prompt = buildCrossoverPrompt(a, b, ctx);
-    const edit = await this.client.requestGenotypeEdit(prompt);
-    const child = applyLLMEdit(a, edit, ctx);
-    return { ...child, parentIds: [a.id, b.id] };
+    // A zoo may pick one creature as both parents, and there is then nothing to choose
+    if (a.encoding === b.encoding && a.id !== b.id) {
+      child =
+        a.encoding === 'developmental'
+          ? await session.edit('gene-cross', buildGeneCrossPrompt(a, b, ctx), (choice) =>
+              applyGeneCross(a, b, choice, ctx),
+            )
+          : await session.edit('body', buildCrossoverPrompt(a, b, ctx), (edit) => applyLLMEdit(a, edit, ctx));
+    }
+    return child ? { ...child, parentIds: [a.id, b.id] } : this.fallback.crossover(a, b, ctx);
   }
 }
 
@@ -71,30 +94,34 @@ export function fitnessPlateaued(ctx: EvolutionContext, window = 3, minSlope = 0
 
 export class ScheduledMutation implements MutationStrategy {
   readonly name = 'scheduled';
+  readonly waits: boolean;
 
   constructor(
     private macro: MutationStrategy,
     private micro: MutationStrategy,
     private macroProbability: (ctx: EvolutionContext) => number = plateauMacroProbability,
-  ) {}
+  ) {
+    this.waits = !!macro.waits;
+  }
 
   async mutate(genotype: Genotype, ctx: EvolutionContext): Promise<Genotype> {
     const useMacro = ctx.rng() < this.macroProbability(ctx);
-    if (!useMacro) return this.micro.mutate(genotype, ctx);
-    try {
-      return await this.macro.mutate(genotype, ctx);
-    } catch {
-      // Oversized / invalid LLM edits fall back to random micro rather than aborting the run
-      return this.micro.mutate(genotype, ctx);
-    }
+    return (useMacro ? this.macro : this.micro).mutate(genotype, ctx);
   }
 }
 
-/** In-memory adapter for tests and offline harnesses. */
-export class MockEvolutionLLMClient implements EvolutionLLMClient {
-  constructor(private readonly responder: (prompt: string) => LLMGenotypeEdit | Promise<LLMGenotypeEdit>) {}
+type Responder = <K extends LLMEditKind>(
+  kind: K,
+  prompt: string,
+  signal?: AbortSignal,
+) => LLMEdits[K] | LLMReply<K> | Promise<LLMEdits[K] | LLMReply<K>>;
 
-  async requestGenotypeEdit(prompt: string): Promise<LLMGenotypeEdit> {
-    return this.responder(prompt);
+/** In-memory adapter for tests and offline harnesses. Answers with an edit, or with a whole reply. */
+export class MockEvolutionLLMClient implements EvolutionLLMClient {
+  constructor(private readonly responder: Responder) {}
+
+  async requestEdit<K extends LLMEditKind>(kind: K, prompt: string, signal?: AbortSignal): Promise<LLMReply<K>> {
+    const answer = await this.responder(kind, prompt, signal);
+    return 'calls' in answer ? answer : { calls: 1, edit: answer };
   }
 }

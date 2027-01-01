@@ -28,7 +28,11 @@ import {
   HttpEvolutionLLMClient,
   LLMGuidedCrossover,
   LLMGuidedMutation,
+  LLMSession,
   ScheduledMutation,
+  type EvolutionLLMClient,
+  type LLMSessionState,
+  type LLMUsage,
 } from '../llm/llmGuided.js';
 
 /** Engine state needed to continue a run after sleep / page reload. */
@@ -40,6 +44,8 @@ export interface EvolutionResumeState {
   genotypes: Genotype[];
   populationHistory: FitnessResult[][];
   archive?: ArchiveSnapshot;
+  /** Present on runs that use an LLM. */
+  llm?: LLMSessionState;
   rngState: number;
   /**
    * Interactive pause: last scored population awaiting ratings.
@@ -83,6 +89,10 @@ export interface RunConfig {
   /** Pause after each generation for Picbreeder-style ratings. */
   interactive?: boolean;
   llmBaseUrl?: string;
+  /** Used in place of the worker at `llmBaseUrl`, e.g. by tests. */
+  llmClient?: EvolutionLLMClient;
+  /** Called after every LLM call with the run's totals. */
+  onLlmUsage?: (usage: LLMUsage) => void;
   recordBestReplay?: boolean;
   onGeneration?: (info: {
     generation: number;
@@ -130,22 +140,22 @@ export function resolveStrategies(config: RunConfig): {
   crossover: CrossoverStrategy;
   selection: SelectionStrategy;
   algorithm: EvolutionAlgorithm;
+  /** The run's dealings with an LLM, if it uses one. */
+  llm?: LLMSession;
 } {
   const random = new RandomMutation();
   const subtree = new SubtreeCrossover();
   let mutation: MutationStrategy = random;
   let crossover: CrossoverStrategy = subtree;
 
-  if (config.mutation === 'llm-guided' || config.mutation === 'scheduled') {
-    const client = new HttpEvolutionLLMClient(config.llmBaseUrl ?? 'http://127.0.0.1:8791');
-    const llmMut = new LLMGuidedMutation(client);
-    mutation =
-      config.mutation === 'scheduled' ? new ScheduledMutation(llmMut, random) : llmMut;
-  }
-
-  if (config.crossover === 'llm-guided') {
-    const client = new HttpEvolutionLLMClient(config.llmBaseUrl ?? 'http://127.0.0.1:8791');
-    crossover = new LLMGuidedCrossover(client);
+  let llm: LLMSession | undefined;
+  if (config.mutation !== 'random' || config.crossover === 'llm-guided') {
+    const client = config.llmClient ?? new HttpEvolutionLLMClient(config.llmBaseUrl ?? 'http://127.0.0.1:8791');
+    llm = new LLMSession(client, config.onLlmUsage, config.resumeFrom?.llm);
+    const guided = new LLMGuidedMutation(llm, random);
+    if (config.mutation === 'llm-guided') mutation = guided;
+    if (config.mutation === 'scheduled') mutation = new ScheduledMutation(guided, random);
+    if (config.crossover === 'llm-guided') crossover = new LLMGuidedCrossover(llm, subtree);
   }
 
   const selection: SelectionStrategy =
@@ -156,7 +166,7 @@ export function resolveStrategies(config: RunConfig): {
       ? new MapElitesAlgorithm(practiceTries(config) > 0)
       : new SimpleGenerationalGA(0.6, 2, 0.15, practiceTries(config) > 0 ? SURVIVOR_FRACTION : 0);
 
-  return { mutation, crossover, selection, algorithm };
+  return { mutation, crossover, selection, algorithm, llm };
 }
 
 async function mapPool<T, R>(
@@ -378,6 +388,7 @@ export async function runEvolution(config: RunConfig): Promise<{
       encoding: config.encoding,
       rng,
     };
+    ops.llm?.learnFrom(population);
     genotypes = await ops.algorithm.runGeneration(population, ops, ctx);
     startGen = completedGen + 1;
     await emitCheckpoint({
@@ -386,6 +397,7 @@ export async function runEvolution(config: RunConfig): Promise<{
       genotypes,
       populationHistory: history,
       archive: zoo?.snapshot(),
+      llm: ops.llm?.state(),
       rngState: rngStateOf(rng),
     });
   }
@@ -432,6 +444,7 @@ export async function runEvolution(config: RunConfig): Promise<{
         genotypes: [],
         populationHistory: history,
         archive,
+        llm: ops.llm?.state(),
         rngState: rngStateOf(rng),
         awaitingHuman: {
           completedGeneration: gen,
@@ -453,6 +466,7 @@ export async function runEvolution(config: RunConfig): Promise<{
       encoding: config.encoding,
       rng,
     };
+    ops.llm?.learnFrom(population);
     genotypes = await ops.algorithm.runGeneration(population, ops, ctx);
 
     await emitCheckpoint({
@@ -461,6 +475,7 @@ export async function runEvolution(config: RunConfig): Promise<{
       genotypes,
       populationHistory: history,
       archive,
+      llm: ops.llm?.state(),
       rngState: rngStateOf(rng),
     });
   }

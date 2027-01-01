@@ -6,6 +6,7 @@ import {
 import { mutateRhythm, newDrive } from '../encodings/rhythmGenes.js';
 import { mutateDevelopmental } from '../encodings/developmental/vary.js';
 import { asCppn, nextInnovation } from '../encodings/cppn.js';
+import { withoutLlmNotes } from '../llm/notes.js';
 import type {
   EvolutionContext,
   Genotype,
@@ -293,14 +294,8 @@ function mutateDirectGraph(genotype: Genotype, ctx: EvolutionContext): Genotype 
     data,
     parentIds: [genotype.id],
     generation: ctx.generation + 1,
-    metadata: { ...stripLlmMetadata(genotype.metadata), mutationOp: op },
+    metadata: { ...withoutLlmNotes(genotype.metadata), mutationOp: op },
   };
-}
-
-function stripLlmMetadata(meta?: Record<string, unknown>): Record<string, unknown> {
-  if (!meta) return {};
-  const { llmReasoning: _, ...rest } = meta;
-  return { ...rest };
 }
 
 function mutateCppn(genotype: Genotype, ctx: EvolutionContext): Genotype {

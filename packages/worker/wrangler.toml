@@ -1,7 +1,8 @@
 name = "vc-worker"
 main = "src/index.ts"
 compatibility_date = "2025-08-15"
-compatibility_flags = ["nodejs_compat"]
+# enable_request_signal: drop a call to the model when the run that asked for it is stopped
+compatibility_flags = ["nodejs_compat", "enable_request_signal"]
 
 [[d1_databases]]
 binding = "DB"
@@ -29,6 +30,8 @@ new_sqlite_classes = ["EvolutionRun"]
 
 [vars]
 ANTHROPIC_MODEL = "claude-haiku-4-5-20251001"
+# low, medium or high lets the model think before it answers (Haiku 5.5 and later)
+# ANTHROPIC_EFFORT = "low"
 
 # Avoid clashing with other local workerd/wrangler apps that default to 8787
 [dev]

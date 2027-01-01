@@ -73,12 +73,17 @@ export {
   ScheduledMutation,
   plateauMacroProbability,
   fitnessPlateaued,
+  buildGeneCrossPrompt,
+  buildGenePrompt,
   buildMutationPrompt,
+  applyGeneCross,
+  applyGeneEdit,
   applyLLMEdit,
   normalizeAndApplyEdit,
   serializeGenotypeForLLM,
   HttpEvolutionLLMClient,
   MockEvolutionLLMClient,
 } from './llm/llmGuided.js';
-export type { EvolutionLLMClient } from './llm/llmGuided.js';
+export { LLMSession, LLMUnavailableError } from './llm/llmGuided.js';
+export type { EvolutionLLMClient, LLMReply, LLMUsage } from './llm/llmGuided.js';
 export { parseGenotypeEdit, normalizeGenotypeEdit } from '@vc/shared';

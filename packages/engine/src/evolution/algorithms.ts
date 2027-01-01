@@ -8,13 +8,15 @@ import type {
   SelectionStrategy,
 } from '../types.js';
 import { createImmigrantSeed } from '../encodings/directGraph.js';
+import { withoutLlmNotes } from '../llm/notes.js';
 import { fitnessPlateaued } from '../llm/strategies.js';
 import { uuid } from '../util/rng.js';
 import { bodyAge, selectSurvivors, asNewborn } from './bodyAge.js';
+import { breed } from './breed.js';
 
 /** Carry an elite forward unchanged (new id only) so best fitness cannot regress. */
 function preserveElite(genotype: Genotype, ctx: EvolutionContext): Genotype {
-  const meta = stripEliteMetadata(genotype.metadata);
+  const meta = withoutLlmNotes(genotype.metadata);
   const prevPeak =
     typeof meta.lineagePeakFitness === 'number'
       ? meta.lineagePeakFitness
@@ -34,12 +36,6 @@ function preserveElite(genotype: Genotype, ctx: EvolutionContext): Genotype {
       lineagePeakFitness: prevPeak,
     },
   };
-}
-
-function stripEliteMetadata(meta?: Record<string, unknown>): Record<string, unknown> {
-  if (!meta) return {};
-  const { llmReasoning: _, ...rest } = meta;
-  return { ...rest };
 }
 
 export class SimpleGenerationalGA implements EvolutionAlgorithm {
@@ -92,7 +88,7 @@ export class SimpleGenerationalGA implements EvolutionAlgorithm {
     const offspringTarget = n - immigrantCount;
     const doubleMutate = ctx.taskId === 'swim' && fitnessPlateaued(ctx, 3);
 
-    while (next.length < offspringTarget) {
+    const children = await breed(offspringTarget - next.length, ops, ctx, async (_, ctx) => {
       const p1 = parents[Math.floor(ctx.rng() * parents.length)]!;
       const p2 = parents[Math.floor(ctx.rng() * parents.length)]!;
       let child: Genotype;
@@ -130,8 +126,9 @@ export class SimpleGenerationalGA implements EvolutionAlgorithm {
       if (doubleMutate) {
         child = await ops.mutation.mutate(child, ctx);
       }
-      next.push(asNewborn(child, p1.genotype));
-    }
+      return asNewborn(child, p1.genotype);
+    });
+    next.push(...children);
 
     const seedTask = ctx.taskId === 'swim' ? 'swim' : 'walk';
     while (next.length < n) {

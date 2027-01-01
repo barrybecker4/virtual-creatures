@@ -1,5 +1,5 @@
-import { CreateGalleryItemSchema, RateRunSchema, UpsertEliteSchema } from '@vc/shared';
-import { callAnthropicForGenotypeEdit } from './llmProxy.js';
+import { isLLMEditKind, CreateGalleryItemSchema, RateRunSchema, UpsertEliteSchema } from '@vc/shared';
+import { requestEdit } from './llmProxy.js';
 
 export interface Env {
   DB: D1Database;
@@ -8,6 +8,8 @@ export interface Env {
   RUNS: DurableObjectNamespace;
   ANTHROPIC_API_KEY?: string;
   ANTHROPIC_MODEL: string;
+  /** low, medium or high lets the model think before it answers; unset = answer at once. */
+  ANTHROPIC_EFFORT?: string;
 }
 
 async function sha256(text: string): Promise<string> {
@@ -67,12 +69,21 @@ export class EvolutionRun implements DurableObject {
   }
 }
 
-async function proxyLLMMutate(env: Env, prompt: string, useCache = true): Promise<Response> {
-  const promptHash = await sha256(prompt);
-  const cacheKey = `llm:v4:${promptHash}`;
-  if (useCache) {
+async function proxyLLMMutate(env: Env, request: Request): Promise<Response> {
+  const { prompt, kind = 'body', cache = true } = (await request.json()) as {
+    prompt?: string;
+    kind?: unknown;
+    cache?: boolean;
+  };
+  if (!prompt) return json({ error: 'prompt required' }, 400);
+  if (!isLLMEditKind(kind)) return json({ error: `Unknown kind of edit: ${String(kind)}` }, 400);
+
+  const model = env.ANTHROPIC_MODEL;
+  const effort = env.ANTHROPIC_EFFORT || undefined;
+  const cacheKey = `llm:v5:${await sha256([model, effort, kind, prompt].join('\n'))}`;
+  if (cache) {
     const cached = await env.CACHE.get(cacheKey, 'json');
-    if (cached) return json({ edit: cached, cached: true });
+    if (cached) return json({ edit: cached, cached: true, model });
   }
 
   if (!env.ANTHROPIC_API_KEY) {
@@ -86,28 +97,18 @@ async function proxyLLMMutate(env: Env, prompt: string, useCache = true): Promis
     );
   }
 
-  const result = await callAnthropicForGenotypeEdit(
-    env.ANTHROPIC_API_KEY,
-    env.ANTHROPIC_MODEL,
-    prompt,
-  );
-
+  const result = await requestEdit(kind, prompt, {
+    apiKey: env.ANTHROPIC_API_KEY,
+    model,
+    effort,
+    signal: request.signal,
+  });
   if (!result.ok) {
-    return json(
-      {
-        error: result.error,
-        code: result.code,
-        detail: result.detail,
-        raw: result.raw,
-      },
-      502,
-    );
+    const { ok: _, ...details } = result;
+    return json({ ...details, model }, 'status' in result ? result.status : 502);
   }
-
-  if (useCache) {
-    await env.CACHE.put(cacheKey, JSON.stringify(result.edit), { expirationTtl: 3600 });
-  }
-  return json({ edit: result.edit, cached: false, source: result.source });
+  if (cache) await env.CACHE.put(cacheKey, JSON.stringify(result.edit), { expirationTtl: 3600 });
+  return json({ edit: result.edit, cached: false, model, tokens: result.tokens });
 }
 
 export default {
@@ -125,13 +126,14 @@ export default {
           ok: true,
           service: 'vc-worker',
           llmConfigured: !!env.ANTHROPIC_API_KEY,
+          llmModel: env.ANTHROPIC_MODEL,
+          /** Kinds of edit this worker knows, so the app can tell an out-of-date one. */
+          llmEdits: ['body', 'genes', 'gene-cross'],
         });
       }
 
       if (path === '/api/llm/mutate' && request.method === 'POST') {
-        const body = (await request.json()) as { prompt?: string; cache?: boolean };
-        if (!body.prompt) return json({ error: 'prompt required' }, 400);
-        return proxyLLMMutate(env, body.prompt, body.cache !== false);
+        return proxyLLMMutate(env, request);
       }
 
       if (path === '/api/runs' && request.method === 'POST') {

@@ -209,11 +209,14 @@ export interface ScoredGenotype {
 
 export interface MutationStrategy {
   readonly name: string;
+  /** Spends its time waiting for replies, so a generation's offspring should be bred side by side. */
+  readonly waits?: boolean;
   mutate(genotype: Genotype, ctx: EvolutionContext): Promise<Genotype>;
 }
 
 export interface CrossoverStrategy {
   readonly name: string;
+  readonly waits?: boolean;
   crossover(a: Genotype, b: Genotype, ctx: EvolutionContext): Promise<Genotype>;
 }
 

@@ -88,6 +88,11 @@ const LIMB_DRIVE: LimbDrive = {
   rollOffset: 0,
 };
 
+/** An ordinary two-part leg, for adding a limb type from scratch. */
+export function plainLimb(): LimbGenes {
+  return { ...LIMB, lineage: 0, drive: { ...LIMB_DRIVE } };
+}
+
 /** Starting points, not templates: every number is shaken up, and evolution takes it from there. */
 const PLANS = {
   eel: (r) => ({

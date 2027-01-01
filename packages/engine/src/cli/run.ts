@@ -2,6 +2,7 @@
 import { availableParallelism } from 'node:os';
 import { inProcessEvaluator } from '../evolution/evaluator.js';
 import { DEFAULT_LEARNING_TRIES, DEFAULT_RHYTHM, runEvolution } from '../evolution/runner.js';
+import type { LLMUsage } from '../llm/session.js';
 import type { EncodingKind, RhythmKind } from '../types.js';
 import { createNodeEvaluator } from './nodeEvaluator.js';
 
@@ -30,6 +31,7 @@ async function main() {
     | 'random'
     | 'llm-guided'
     | 'scheduled';
+  const crossover = arg('crossover', 'subtree') as 'subtree' | 'llm-guided';
   // A zoo chooses parents by kind of body, so asking for a selection method means one population
   const algorithm = arg('algorithm', process.argv.includes('--selection') ? 'generational' : 'map-elites') as
     | 'generational'
@@ -45,6 +47,7 @@ async function main() {
     `Running evolution: task=${taskId} encoding=${encoding} pop=${population} gens=${generations} seed=${seed} mutation=${mutation} algorithm=${algorithm} selection=${selection} learning-tries=${learningTries} rhythm=${rhythm}`,
   );
 
+  let llm: LLMUsage | undefined;
   const evaluator = workers > 1 ? createNodeEvaluator(workers) : inProcessEvaluator;
   const result = await runEvolution({
     taskId,
@@ -53,12 +56,14 @@ async function main() {
     generations,
     seed,
     mutation,
-    crossover: 'subtree',
+    crossover,
     selection,
     algorithm,
     evaluator,
     learningTries,
     rhythm,
+    llmBaseUrl: arg('llm-base-url'),
+    onLlmUsage: (usage) => (llm = usage),
     recordBestReplay: false,
     onGeneration: ({ generation, best, population: pop }) => {
       const mean =
@@ -74,6 +79,7 @@ async function main() {
   console.log(`bestFitness=${result.best.fitness.scalarFitness.toFixed(4)}`);
   console.log(`bestEncoding=${result.best.genotype.encoding}`);
   console.log(`raw=${JSON.stringify(result.best.fitness.raw)}`);
+  if (llm) console.log(`llm=${JSON.stringify(llm)}`);
 }
 
 main().catch((err) => {

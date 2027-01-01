@@ -1,4 +1,5 @@
 import { crossLooks, lookOf, mutateLook } from '../../appearance/look.js';
+import { withoutLlmNotes } from '../../llm/notes.js';
 import type { EvolutionContext, Genotype } from '../../types.js';
 import { clamp, lerp, pick, uuid } from '../../util/rng.js';
 import {
@@ -184,7 +185,6 @@ export function mutateDevelopmental(
     const count = 1 + Math.floor(rng() * 3);
     for (let i = 0; i < count; i++) pick(block, rng)(draw());
   }
-  const { llmReasoning: _, ...metadata } = genotype.metadata ?? {};
   const id = uuid(rng);
   data.look = mutateLook(lookOf(genotype), id);
   return {
@@ -193,7 +193,7 @@ export function mutateDevelopmental(
     data,
     parentIds: [genotype.id],
     generation: ctx.generation + 1,
-    metadata: { ...metadata, mutationOp },
+    metadata: { ...withoutLlmNotes(genotype.metadata), mutationOp },
   };
 }
 
