@@ -48,6 +48,8 @@ The worker must be running (`pnpm dev:worker`, port **8791**) with `ANTHROPIC_AP
 
 **Grown bodies (`developmental` encoding):** a short list of genes grows into the body: a tapering spine, left/right or radial symmetry, and a few limb types that branch into fins, paddles, claws or tentacles. Limbs of one type share their genes, so one mutation changes them all, and mirrored parts are never stored. They always share one rhythm. AI-guided mutation and crossover need Direct graph bodies.
 
+**Skin:** creatures are drawn with one smooth skin over the simple shapes the physics uses. Grown bodies also inherit their colours, markings, glow and eyes, which never affect scores; rate creatures in interactive mode to breed for looks. The **Skin** button in the viewer switches to the physics shapes. CPPN bodies are always shown as blocks.
+
 **Gallery / Elites playback:** favoriting stores the full genotype + task so `/gallery` and `/elites` can re-simulate and animate any saved creature. Re-run `pnpm db:migrate:local` after pulling (includes gallery `genotype_json` / `task_id` columns). Legacy gallery rows without a genotype must be re-favorited to play.
 
 ## Strategy comparison
