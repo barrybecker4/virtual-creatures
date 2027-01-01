@@ -19,6 +19,8 @@ export interface LearnOptions {
   shrink: number;
   /** Chance of shifting one value across the whole body; otherwise every value moves. */
   pGlobal: number;
+  /** The same for a linked rhythm, where a shift across the body is a retimed gait. */
+  pGlobalLinked: number;
   /** After `giveUpAfter` tries, stop if still below this share of the parent's score. */
   giveUpBelow: number;
   giveUpAfter: number;
@@ -29,6 +31,7 @@ export const LEARN_DEFAULTS: LearnOptions = {
   grow: 1.5,
   shrink: 0.87,
   pGlobal: 0.35,
+  pGlobalLinked: 0.7,
   giveUpBelow: 0.5,
   giveUpAfter: 2,
 };
@@ -86,8 +89,8 @@ function varied(genotype: Genotype, size: number, rng: () => number, o: LearnOpt
   const data = asDirectGraph(next);
   if (data.rhythm && Object.values(data.nodes).some(linkedDrive)) {
     const draw = () => gaussian(rng) * size;
-    if (rng() < o.pGlobal) shiftWholeBody(data, rng, () => draw() * 1.5);
-    else shiftEverything(data, draw);
+    if (rng() < o.pGlobalLinked) shiftWholeBody(data, rng, () => draw() * 1.5);
+    else shiftEverything(data, rng, draw);
     return next;
   }
   const limbs = limbNeurons(next);

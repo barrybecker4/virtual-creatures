@@ -71,12 +71,15 @@ function limbRoots(data: DirectGraphData): Array<{ drive: NeuronSpec; x: number;
   });
 }
 
+/** How often a change involves the senses, which would otherwise double what there is to search. */
+const P_SENSES = 0.3;
+
 const WHOLE_BODY_MOVES = ['frequency', 'chain', 'sides', 'foreAft', 'amplitude', 'dutyCycle'] as const;
 
 /** Shift one thing across the whole body, keeping its joints coordinated. */
 export function shiftWholeBody(data: DirectGraphData, rng: () => number, draw: Draw): void {
-  const moves: string[] = [...WHOLE_BODY_MOVES, ...(data.rhythm!.sensing ? SENSE_GENES : [])];
-  const move = pick(moves, rng);
+  const senses = data.rhythm!.sensing && rng() < P_SENSES;
+  const move = senses ? pick(SENSE_GENES, rng) : pick([...WHOLE_BODY_MOVES], rng);
   const amount = draw();
   if (move === 'frequency') return shiftFrequency(data, amount);
 
@@ -97,16 +100,17 @@ export function shiftWholeBody(data: DirectGraphData, rng: () => number, draw: D
   }
 }
 
-/** Move every gene of the given joints independently. */
-export function shiftJoints(data: DirectGraphData, drives: NeuronSpec[], draw: Draw): void {
-  const genes = data.rhythm!.sensing ? [...MOTION_GENES, ...SENSE_GENES] : MOTION_GENES;
+/** Move the genes of the given joints independently. */
+function shiftJoints(data: DirectGraphData, drives: NeuronSpec[], rng: () => number, draw: Draw): void {
+  const senses = data.rhythm!.sensing && rng() < P_SENSES;
+  const genes = senses ? [...MOTION_GENES, ...SENSE_GENES] : MOTION_GENES;
   for (const d of drives) for (const gene of genes) shiftGene(d, gene, draw());
 }
 
-/** Move the beat and every gene of every joint independently. */
-export function shiftEverything(data: DirectGraphData, draw: Draw): void {
+/** Move the beat and every joint independently. */
+export function shiftEverything(data: DirectGraphData, rng: () => number, draw: Draw): void {
   shiftFrequency(data, draw());
-  shiftJoints(data, linkedDrives(data), draw);
+  shiftJoints(data, linkedDrives(data), rng, draw);
 }
 
 const P_WHOLE_BODY = 0.6;
@@ -119,7 +123,7 @@ export function mutateRhythm(data: DirectGraphData, rng: () => number, scale: nu
   const drives = linkedDrives(data);
   if (drives.length === 0) return shiftFrequency(data, draw());
   const drive = pick(drives, rng);
-  shiftJoints(data, [drive], draw);
+  shiftJoints(data, [drive], rng, draw);
   if (rng() < P_RATIO) drive.ratio = drive.ratio === 2 ? 1 : 2;
 }
 
@@ -131,13 +135,13 @@ export function newDrive(
 ): NeuronSpec {
   const model = like ?? linkedDrives(data)[0];
   return {
-    kind: 'linked',
     ratio: 1,
     amplitude: 0.6,
     dutyCycle: 0.6,
     offset: 0,
     ...(data.rhythm!.sensing ? NO_SENSES : {}),
     ...model,
+    kind: 'linked',
     delay: wrapPhase(delay),
   };
 }
