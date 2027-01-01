@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 import { availableParallelism } from 'node:os';
 import { inProcessEvaluator } from '../evolution/evaluator.js';
-import { DEFAULT_LEARNING_TRIES, runEvolution } from '../evolution/runner.js';
+import { DEFAULT_LEARNING_TRIES, DEFAULT_RHYTHM, runEvolution } from '../evolution/runner.js';
+import type { RhythmKind } from '../types.js';
 import { createNodeEvaluator } from './nodeEvaluator.js';
 
 function arg(name: string, fallback?: string): string | undefined {
@@ -16,6 +17,10 @@ async function main() {
   const workers = Number(arg('workers', String(availableParallelism() - 1)));
   const seed = Number(arg('seed', '42'));
   const learningTries = Number(arg('learning-tries', String(DEFAULT_LEARNING_TRIES)));
+  const rhythm = arg('rhythm', DEFAULT_RHYTHM) as RhythmKind;
+  if (!['separate', 'linked', 'sensing'].includes(rhythm)) {
+    throw new Error(`--rhythm must be separate, linked or sensing, not ${rhythm}`);
+  }
   const taskId = arg('task', 'walk')!;
   const encoding = (arg('encoding', 'direct-graph') ?? 'direct-graph') as
     | 'direct-graph'
@@ -32,7 +37,7 @@ async function main() {
     | 'novelty';
 
   console.log(
-    `Running evolution: task=${taskId} encoding=${encoding} pop=${population} gens=${generations} seed=${seed} mutation=${mutation} selection=${selection} learning-tries=${learningTries}`,
+    `Running evolution: task=${taskId} encoding=${encoding} pop=${population} gens=${generations} seed=${seed} mutation=${mutation} selection=${selection} learning-tries=${learningTries} rhythm=${rhythm}`,
   );
 
   const evaluator = workers > 1 ? createNodeEvaluator(workers) : inProcessEvaluator;
@@ -48,6 +53,7 @@ async function main() {
     algorithm,
     evaluator,
     learningTries,
+    rhythm,
     recordBestReplay: false,
     onGeneration: ({ generation, best, population: pop }) => {
       const mean =

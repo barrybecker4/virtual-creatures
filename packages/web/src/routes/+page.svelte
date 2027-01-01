@@ -39,7 +39,7 @@
     saveRunCheckpoint,
     type RunCheckpoint,
   } from '$lib/runCheckpoint';
-  import type { EvolutionResumeState, LearningRecord } from '@vc/engine';
+  import { describeRhythm, type EvolutionResumeState, type LearningRecord } from '@vc/engine';
 
   const tips = {
     task: 'Fitness objective. Walk/swim maximize distance; jump maximizes height; reach scores proximity to a target; climb reaches a summit atop stairs (with an elevation gate).',
@@ -57,6 +57,8 @@
     generations: 'How many generations to evolve before stopping (1–100).',
     learning:
       'Practice runs each new creature gets to tune how it moves before it is judged. The body stays the same, and its young inherit what it learned. Bodies that stay far behind their parent stop early. More tries make each generation slower. 0 = off.',
+    rhythm:
+      'How new creatures time their joints. Linked: one beat for the whole body, with evolved delays, which makes waves, trots and slithers easy to find. Touch and tilt: the ground and leaning can also change the movement. Separate: every joint keeps its own time, as before.',
     seed: 'RNG seed for reproducibility. Same seed + settings yields the same initial population and random decisions.',
     eliteSeed:
       'Fraction of generation 0 taken from the saved elites pool (same task + encoding). 0% = cold start; 100% = only prior elites (with replacement if the pool is small). Manage elites on the Elites page.',
@@ -190,6 +192,7 @@
         populationSize: cfg.populationSize,
         generations: cfg.generations,
         learningTries: cfg.learningTries,
+        rhythm: cfg.rhythm,
         seed: cfg.seed,
         llmBaseUrl: cfg.llmBaseUrl,
         interactive: cfg.interactive,
@@ -211,7 +214,7 @@
   }
 
   function applyCheckpointToUi(cp: RunCheckpoint) {
-    setup.set({ ...$setup, learningTries: 0, ...cp.config, humanBlend: $setup.humanBlend });
+    setup.set({ ...$setup, learningTries: 0, rhythm: 'separate', ...cp.config, humanBlend: $setup.humanBlend });
     fitnessHistory.set(cp.ui.fitnessHistory);
     reasoningLog.set(cp.ui.reasoningLog);
     currentGeneration.set(cp.ui.currentGeneration);
@@ -370,6 +373,7 @@
       populationSize: Math.max(4, Math.min(64, Number(cfg.populationSize) || 10)),
       generations: Math.max(1, Math.min(100, Number(cfg.generations) || 8)),
       learningTries: clampTries(cfg.learningTries),
+      rhythm: cfg.rhythm,
       seed: Number(cfg.seed) || 0,
       mutation: cfg.mutation,
       crossover: cfg.crossover,
@@ -424,7 +428,7 @@
 
     const msg: WorkerIn = {
       type: 'resume',
-      config: buildWorkerConfig({ ...$setup, learningTries: 0, ...cp.config }),
+      config: buildWorkerConfig({ ...$setup, learningTries: 0, rhythm: 'separate', ...cp.config }),
       resumeFrom: cp.engine,
     };
     worker.postMessage(msg);
@@ -707,6 +711,8 @@
 
   $: selectedLearning = $selected?.genotype.metadata?.learning as LearningRecord | undefined;
 
+  $: selectedRhythm = $selected ? describeRhythm($selected.genotype) : undefined;
+
   $: rankedPopulation = [...$population].sort(
     (a, b) => b.fitness.scalarFitness - a.fitness.scalarFitness,
   );
@@ -849,8 +855,18 @@
         />
       </label>
     </Tip>
+    <Tip text={tips.rhythm}>
+      <label>
+        Rhythm
+        <select bind:value={$setup.rhythm} disabled={$running || $setup.encoding === 'cppn'}>
+          <option value="linked">Linked</option>
+          <option value="sensing">Linked + touch and tilt</option>
+          <option value="separate">Separate joints (old)</option>
+        </select>
+      </label>
+    </Tip>
     {#if $setup.encoding === 'cppn'}
-      <p class="note">CPPN creatures can't practise: one network grows both body and movement, so tuning one would change the other.</p>
+      <p class="note">CPPN creatures can't practise or share a rhythm: one network grows both body and movement, so tuning one would change the other.</p>
     {/if}
     <Tip text={tips.seed}>
       <label>
@@ -975,6 +991,9 @@
           Practice: {selectedLearning.before.toFixed(3)} → {selectedLearning.after.toFixed(3)}
           in {selectedLearning.tries} tries
         </p>
+      {/if}
+      {#if selectedRhythm}
+        <p class="meta">Rhythm: {selectedRhythm}</p>
       {/if}
       <pre class="json">{JSON.stringify(
           {

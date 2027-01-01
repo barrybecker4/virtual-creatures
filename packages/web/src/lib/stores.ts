@@ -1,7 +1,7 @@
 import { env } from '$env/dynamic/public';
 import { writable } from 'svelte/store';
-import { DEFAULT_LEARNING_TRIES } from '@vc/engine';
-import type { FitnessResult, Genotype, ScoredGenotype, SimulationFrame, ArchiveSnapshot } from '@vc/engine';
+import { DEFAULT_LEARNING_TRIES, DEFAULT_RHYTHM } from '@vc/engine';
+import type { FitnessResult, Genotype, RhythmKind, ScoredGenotype, SimulationFrame, ArchiveSnapshot } from '@vc/engine';
 
 const defaultLlmBaseUrl = env.PUBLIC_LLM_BASE_URL?.replace(/\/$/, '') || 'http://127.0.0.1:8791';
 
@@ -16,6 +16,8 @@ export interface RunSetup {
   generations: number;
   /** Practice runs each new creature gets before it is judged (0 = off). */
   learningTries: number;
+  /** How new creatures time their joints. */
+  rhythm: RhythmKind;
   seed: number;
   llmBaseUrl: string;
   interactive: boolean;
@@ -53,6 +55,7 @@ export const setup = writable<RunSetup>({
   populationSize: 24,
   generations: 8,
   learningTries: DEFAULT_LEARNING_TRIES,
+  rhythm: DEFAULT_RHYTHM,
   seed: 42,
   llmBaseUrl: defaultLlmBaseUrl,
   interactive: false,

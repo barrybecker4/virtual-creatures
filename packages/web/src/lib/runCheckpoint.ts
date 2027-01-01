@@ -34,6 +34,8 @@ export interface RunCheckpoint {
     generations: number;
     /** Missing in runs saved before creatures could practise. */
     learningTries?: number;
+    /** Missing in runs saved before joints could share a rhythm. */
+    rhythm?: RunSetup['rhythm'];
     seed: number;
     llmBaseUrl: string;
     interactive: boolean;

@@ -19,6 +19,7 @@ export {
   DirectGraphEditor,
   nodeCapForTask,
 } from './encodings/directGraph.js';
+export { describeRhythm } from './encodings/describeRhythm.js';
 export { createSeedCppn, asCppn, evaluateCppn } from './encodings/cppn.js';
 export { decode, decodeDirectGraph, decodeCppn } from './encodings/decode.js';
 export { walkTask, jumpTask, reachTask, swimTask, climbTask, getTask, TASKS } from './simulation/tasks.js';
@@ -58,7 +59,7 @@ export {
 export type { EvaluationReply, EvaluationRequest, Evaluator, WorkerHandle } from './evolution/evaluator.js';
 export { canLearn, learnController } from './evolution/learning.js';
 export type { LearningRecord } from './evolution/learning.js';
-export { DEFAULT_LEARNING_TRIES, runEvolution, evaluatePopulation, seedPopulation, resolveStrategies } from './evolution/runner.js';
+export { DEFAULT_LEARNING_TRIES, DEFAULT_RHYTHM, runEvolution, evaluatePopulation, seedPopulation, resolveStrategies } from './evolution/runner.js';
 export type { RunConfig, EvolutionResumeState } from './evolution/runner.js';
 export {
   LLMGuidedMutation,

@@ -50,6 +50,11 @@ export interface EvolutionResumeState {
 
 /** Practice runs per new creature that the app and CLI start with. */
 export const DEFAULT_LEARNING_TRIES = 8;
+/**
+ * Rhythm for new creatures that the app and CLI start with. At equal simulation counts it beat
+ * separate clocks in swim, jump and reach and was level in walk; senses did not add to it.
+ */
+export const DEFAULT_RHYTHM: RhythmKind = 'linked';
 
 // Best of the settings compared at equal simulation counts over all five tasks
 /** Share of the population that lives on each generation while learning is on. */
