@@ -1,6 +1,6 @@
 <script lang="ts">
-  import { onDestroy, onMount } from 'svelte';
-  import type { SimulationFrame } from '@vc/engine';
+  import { onDestroy, onMount, untrack } from 'svelte';
+  import type { Genotype, SimulationFrame } from '@vc/engine';
   import {
     CLIMB_PLATFORM_DEPTH,
     CLIMB_STAIRS_START_X,
@@ -12,23 +12,34 @@
     CLIMB_TARGET,
   } from '@vc/engine';
   import * as THREE from 'three';
-  import { createPartMesh } from '$lib/partMesh';
+  import { createShapes, createSkinned, fits, type CreatureMesh } from '$lib/creatureMesh';
+  import { skinFor } from '$lib/skins';
+  import { createStage, type Stage } from '$lib/stage';
   import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 
   interface Props {
     frames?: SimulationFrame[] | null;
+    /** Whose frames they are; without it only the physics shapes can be shown. */
+    genotype?: Genotype | null;
     playing?: boolean;
     taskId?: string | null;
   }
 
-  let { frames = null, playing = true, taskId = null }: Props = $props();
+  let { frames = null, genotype = null, playing = true, taskId = null }: Props = $props();
 
   let canvas: HTMLCanvasElement;
   let renderer: THREE.WebGLRenderer;
   let scene: THREE.Scene;
   let camera: THREE.PerspectiveCamera;
   let controls: OrbitControls;
-  let partMeshes = new Map<string, THREE.Mesh>();
+  let stage: Stage;
+  let creature: CreatureMesh | null = null;
+  /** Counts creatures shown, so a skin that arrives late is not put on the wrong one. */
+  let showing = 0;
+  let owner: Genotype | null = null;
+  let shapesTimer: ReturnType<typeof setTimeout> | null = null;
+  /** The camera distance is ours to choose until the user zooms. */
+  let userZoomed = false;
   let climbGroup: THREE.Group | null = null;
   let frameIndex = $state(0);
   let playbackTime = $state(0);
@@ -36,6 +47,12 @@
   let raf = 0;
   let disposed = false;
   let sceneReady = $state(false);
+
+  const SKIN_KEY = 'vc-show-skin';
+  let showSkin = $state(typeof localStorage === 'undefined' || localStorage.getItem(SKIN_KEY) !== 'no');
+  let skinFailed = $state(false);
+  /** CPPN bodies are heaps of blocks, which a skin neither suits nor covers quickly. */
+  const canSkin = $derived(!!genotype && genotype.encoding !== 'cppn');
 
   /** Keep the camera target on the creature as it moves. */
   let follow = $state(true);
@@ -46,16 +63,49 @@
   const camOffset = new THREE.Vector3(3.2, 2.2, 4.5);
   const _centroid = new THREE.Vector3();
 
-  function ensureMesh(part: SimulationFrame['parts'][number]): THREE.Mesh {
-    const { id } = part;
-    let m = partMeshes.get(id);
-    if (m) return m;
-    m = createPartMesh(part, partMeshes.size);
-    m.castShadow = true;
-    m.receiveShadow = true;
-    scene.add(m);
-    partMeshes.set(id, m);
-    return m;
+  function wear(mesh: CreatureMesh) {
+    takeOff();
+    creature = mesh;
+    scene.add(mesh.object);
+    if (frames?.[frameIndex]) pose(frameIndex, 0);
+  }
+
+  function takeOff() {
+    if (shapesTimer) clearTimeout(shapesTimer);
+    shapesTimer = null;
+    if (!creature) return;
+    scene?.remove(creature.object);
+    creature.dispose();
+    creature = null;
+  }
+
+  /** Dress the creature in its skin, or in plain shapes if that is chosen or the skin fails. */
+  async function dress() {
+    const turn = ++showing;
+    const first = frames?.[0];
+    takeOff();
+    skinFailed = false;
+    if (!first || !scene) return;
+    if (!showSkin || !owner || owner.encoding === 'cppn') return wear(createShapes(first));
+    // Usually ready at once; show something if the machine is busy
+    shapesTimer = setTimeout(() => wear(createShapes(first)), 1500);
+    try {
+      const { skin, look } = await skinFor(owner);
+      if (turn !== showing || disposed) return;
+      if (!fits(skin, first)) throw new Error('The skin does not fit this body');
+      wear(createSkinned(skin, look));
+    } catch (err) {
+      if (turn !== showing || disposed) return;
+      console.error('Could not build a skin', err);
+      skinFailed = true;
+      wear(createShapes(first));
+    }
+  }
+
+  function toggleSkin() {
+    showSkin = !showSkin;
+    localStorage.setItem(SKIN_KEY, showSkin ? 'yes' : 'no');
+    void dress();
   }
 
   function centroidOf(frame: SimulationFrame): THREE.Vector3 {
@@ -70,14 +120,16 @@
     return _centroid;
   }
 
-  function applyFrame(frame: SimulationFrame) {
-    for (const p of frame.parts) {
-      const mesh = ensureMesh(p);
-      mesh.position.set(...p.position);
-      mesh.quaternion.set(p.rotation[0], p.rotation[1], p.rotation[2], p.rotation[3]);
-    }
+  /** Show frame `i`, moved on by `t` of the way to the next so that playback is smooth. */
+  function pose(i: number, t: number) {
+    const frame = frames![i]!;
+    creature?.pose(frame, frames![i + 1], t);
 
     const c = centroidOf(frame);
+    if (t > 0 && frames![i + 1]) {
+      const now = c.clone();
+      c.copy(now.lerp(centroidOf(frames![i + 1]!), t));
+    }
     followTarget.copy(c);
 
     if (follow && controls && !userOrbiting) {
@@ -89,14 +141,20 @@
     }
   }
 
-  function clearMeshes() {
-    for (const m of partMeshes.values()) {
-      scene?.remove(m);
-      m.geometry.dispose();
-      if (Array.isArray(m.material)) m.material.forEach((x) => x.dispose());
-      else m.material.dispose();
+  /** Stand just far enough back to see the whole creature. */
+  function frameCreature() {
+    const first = frames?.[0];
+    if (!first || !controls) return;
+    const c = centroidOf(first).clone();
+    let reach = 0;
+    for (const p of first.parts) {
+      reach = Math.max(reach, c.distanceTo(_centroid.set(...p.position)) + Math.max(...p.dimensions) / 2);
     }
-    partMeshes.clear();
+    const away = camera.position.clone().sub(controls.target).normalize();
+    const distance = Math.max(1.3, (reach * 1.25) / Math.sin((camera.fov * Math.PI) / 360));
+    controls.target.copy(c);
+    camera.position.copy(c).addScaledVector(away, distance);
+    controls.update();
   }
 
   function clearClimbGeometry() {
@@ -117,7 +175,7 @@
     clearClimbGeometry();
     const group = new THREE.Group();
     const stepMat = new THREE.MeshStandardMaterial({
-      color: 0x4a6358,
+      color: 0x3d5557,
       roughness: 0.85,
       metalness: 0.05,
     });
@@ -163,6 +221,9 @@
     if (!controls || !camera) return;
     camera.position.copy(followTarget).add(camOffset);
     controls.target.copy(followTarget);
+    userZoomed = false;
+    frameCreature();
+    controls.target.copy(followTarget);
     controls.update();
   }
 
@@ -185,11 +246,14 @@
           while (frameIndex > 0 && frames[frameIndex]!.t > t) {
             frameIndex -= 1;
           }
-          applyFrame(frames[frameIndex]!);
+          const from = frames[frameIndex]!.t;
+          const gap = (frames[frameIndex + 1]?.t ?? from) - from;
+          pose(frameIndex, gap > 0 ? Math.min(1, Math.max(0, (t - from) / gap)) : 0);
         }
       } else if (controls) {
         controls.update();
       }
+      stage?.follow(followTarget, now / 1000);
       renderer?.render(scene, camera);
     } catch (err) {
       console.error('CreatureViewer tick failed', err);
@@ -199,13 +263,12 @@
 
   onMount(() => {
     scene = new THREE.Scene();
-    scene.fog = new THREE.Fog(0x0c1210, 18, 55);
-    camera = new THREE.PerspectiveCamera(45, 1, 0.1, 200);
+    camera = new THREE.PerspectiveCamera(40, 1, 0.05, 200);
     camera.position.copy(camOffset);
 
-    renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
+    renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
     renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
-    renderer.shadowMap.enabled = true;
+    stage = createStage(scene, renderer);
 
     controls = new OrbitControls(camera, canvas);
     controls.enableDamping = true;
@@ -214,13 +277,14 @@
     controls.enableZoom = true;
     controls.enableRotate = true;
     controls.screenSpacePanning = true;
-    controls.minDistance = 1.2;
+    controls.minDistance = 0.5;
     controls.maxDistance = 40;
     controls.maxPolarAngle = Math.PI * 0.49;
     controls.target.set(0, 0.8, 0);
     controls.update();
 
     // While the user is dragging, pause auto-follow so orbit/pan feel natural
+    canvas.addEventListener('wheel', () => (userZoomed = true), { passive: true });
     controls.addEventListener('start', () => {
       userOrbiting = true;
       if (orbitResumeTimer) clearTimeout(orbitResumeTimer);
@@ -231,25 +295,6 @@
         userOrbiting = false;
       }, 400);
     });
-
-    const hemi = new THREE.HemisphereLight(0xb8ffe0, 0x1a2a20, 0.85);
-    scene.add(hemi);
-    const dir = new THREE.DirectionalLight(0xfff2d6, 0.9);
-    dir.position.set(6, 12, 4);
-    dir.castShadow = true;
-    scene.add(dir);
-
-    const ground = new THREE.Mesh(
-      new THREE.CircleGeometry(80, 64),
-      new THREE.MeshStandardMaterial({ color: 0x1a2a22, roughness: 0.95 }),
-    );
-    ground.rotation.x = -Math.PI / 2;
-    ground.receiveShadow = true;
-    scene.add(ground);
-
-    const grid = new THREE.GridHelper(80, 80, 0x3a5c4a, 0x1e3328);
-    grid.position.y = 0.01;
-    scene.add(grid);
 
     const ro = new ResizeObserver(() => {
       const w = canvas.clientWidth;
@@ -269,8 +314,9 @@
       if (orbitResumeTimer) clearTimeout(orbitResumeTimer);
       ro.disconnect();
       controls.dispose();
-      clearMeshes();
+      takeOff();
       clearClimbGeometry();
+      stage.dispose();
       renderer.dispose();
     };
   });
@@ -278,6 +324,7 @@
   $effect(() => {
     const id = taskId;
     if (!sceneReady) return;
+    stage.setTask(id);
     if (id === 'climb') buildClimbGeometry();
     else clearClimbGeometry();
   });
@@ -288,12 +335,16 @@
   // (e.g. status after "Favorite") must not wipe the scene mid-playback.
   $effect(() => {
     const next = frames;
-    if (next === appliedFrames) return;
+    if (!sceneReady || next === appliedFrames) return;
     appliedFrames = next;
     frameIndex = 0;
     playbackTime = 0;
     lastTick = 0;
-    if (next) clearMeshes();
+    untrack(() => {
+      owner = genotype;
+      if (!userZoomed) frameCreature();
+      void dress();
+    });
   });
 
   onDestroy(() => {
@@ -307,6 +358,16 @@
   <div class="hud">
     <p class="hint">Drag rotate · Right-drag pan · Scroll zoom · Playback is real-time</p>
     <div class="btns">
+      {#if canSkin}
+        <button
+          type="button"
+          class:on={showSkin}
+          onclick={toggleSkin}
+          title={showSkin ? 'Show the simple shapes the physics uses' : 'Show the creature with its skin'}
+        >
+          {skinFailed ? 'Skin failed' : showSkin ? 'Skin' : 'Shapes'}
+        </button>
+      {/if}
       <button
         type="button"
         class:on={follow}
@@ -333,7 +394,7 @@
     height: 100%;
     display: block;
     touch-action: none;
-    background: radial-gradient(ellipse at 50% 20%, #1a2e24, #0a100e);
+    background: #0b1517;
   }
   .hud {
     position: absolute;

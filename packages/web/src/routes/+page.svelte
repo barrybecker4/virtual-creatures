@@ -944,7 +944,7 @@
     </div>
 
     <div class="viewer-wrap">
-      <CreatureViewer frames={$bestReplay} taskId={$setup.taskId} />
+      <CreatureViewer frames={$bestReplay} genotype={$selected?.genotype} taskId={$setup.taskId} />
     </div>
 
     <div class="pop-grid-wrap">
