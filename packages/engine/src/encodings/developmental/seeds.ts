@@ -1,3 +1,4 @@
+import { randomLook } from '../../appearance/look.js';
 import type { Genotype, RhythmKind } from '../../types.js';
 import { clamp, pick, uuid } from '../../util/rng.js';
 import {
@@ -264,8 +265,10 @@ export function createSeedDevelopmental(
     shake(limb, LIMB_RANGES, rng, 1);
     shake(limb.drive, moves, rng, 1);
   }
+  const id = uuid(rng);
+  data.look = randomLook(id);
   return {
-    id: uuid(rng),
+    id,
     encoding: 'developmental',
     data,
     parentIds: [],

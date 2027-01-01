@@ -1,3 +1,4 @@
+import type { LookGenes } from '../../appearance/look.js';
 import type { Genotype, NeuronSpec } from '../../types.js';
 
 /**
@@ -11,6 +12,8 @@ export interface DevelopmentalData {
   limbs: LimbGenes[];
   /** Beat shared by the whole body. */
   rhythm: { frequency: number; sensing?: boolean };
+  /** Colours, markings and eyes. Absent on creatures saved before there were any. */
+  look?: LookGenes;
 }
 
 export interface PlanGenes {
@@ -215,7 +218,7 @@ export function asDevelopmental(g: Genotype): DevelopmentalData {
   return g.data as DevelopmentalData;
 }
 
-/** Everything that shapes the body, without the genes that only move it. */
+/** Everything that shapes the body, without the genes that only move or colour it. */
 export function bodyGenes(data: DevelopmentalData): unknown {
   const { drive: _s, ...spine } = data.spine;
   return [data.plan, spine, data.limbs.map(({ drive: _l, lineage: _n, ...limb }) => limb)];

@@ -1,3 +1,4 @@
+import { crossLooks, lookOf, mutateLook } from '../../appearance/look.js';
 import type { EvolutionContext, Genotype } from '../../types.js';
 import { clamp, lerp, pick, uuid } from '../../util/rng.js';
 import {
@@ -186,8 +187,10 @@ export function mutateDevelopmental(
     for (let i = 0; i < count; i++) pick(block, rng)(draw());
   }
   const { llmReasoning: _, ...metadata } = genotype.metadata ?? {};
+  const id = uuid(rng);
+  data.look = mutateLook(lookOf(genotype), id);
   return {
-    id: uuid(rng),
+    id,
     encoding: 'developmental',
     data,
     parentIds: [genotype.id],
@@ -237,8 +240,10 @@ export function crossoverDevelopmental(a: Genotype, b: Genotype, ctx: EvolutionC
     else data.limbs[Math.floor(rng() * data.limbs.length)] = limb;
   }
 
+  const id = uuid(rng);
+  data.look = crossLooks(lookOf(a), lookOf(b), id);
   return {
-    id: uuid(rng),
+    id,
     encoding: 'developmental',
     data,
     parentIds: [a.id, b.id],

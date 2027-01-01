@@ -21,6 +21,10 @@ export {
 } from './encodings/directGraph.js';
 export { describeBody } from './encodings/developmental/describe.js';
 export { createSeedDevelopmental, LAND_PLANS, WATER_PLANS } from './encodings/developmental/seeds.js';
+export { lookOf, mutateLook, randomLook } from './appearance/look.js';
+export type { LookGenes } from './appearance/look.js';
+export { buildSkin } from './appearance/skin.js';
+export type { BoundMesh, Eye, FleshMesh, SheetMesh, Skin } from './appearance/skin.js';
 export { describeRhythm } from './encodings/describeRhythm.js';
 export { createSeedCppn, asCppn, evaluateCppn } from './encodings/cppn.js';
 export { decode, decodeDirectGraph, decodeCppn } from './encodings/decode.js';
