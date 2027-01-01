@@ -33,6 +33,8 @@ export type WorkerOut =
       /** Best fitness among non-elite-preserved individuals (visible progress under elitism). */
       bestOffspringFitness: number;
       population: ScoredGenotype[];
+      /** Not in `population` if it is a zoo winner from an earlier generation. */
+      best: ScoredGenotype;
       reasoning: Array<{ genotypeId: string; reasoning: string }>;
       archive?: ArchiveSnapshot;
       awaitingHuman?: boolean;
@@ -128,6 +130,7 @@ self.onmessage = async (ev: MessageEvent<WorkerIn>) => {
           meanFitness: mean,
           bestOffspringFitness,
           population: slim,
+          best,
           reasoning,
           archive,
           awaitingHuman: !!msg.config.interactive && !last,

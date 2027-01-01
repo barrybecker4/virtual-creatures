@@ -64,7 +64,8 @@ function createSky(): THREE.Mesh<THREE.SphereGeometry, THREE.ShaderMaterial> {
   return sky;
 }
 
-export function createStage(scene: THREE.Scene, renderer: THREE.WebGLRenderer): Stage {
+/** `wide` suits a crowd seen from further off: shadows reach further and the haze starts later. */
+export function createStage(scene: THREE.Scene, renderer: THREE.WebGLRenderer, { wide = false } = {}): Stage {
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -84,14 +85,14 @@ export function createStage(scene: THREE.Scene, renderer: THREE.WebGLRenderer): 
   const sky = new THREE.HemisphereLight(0xffffff, 0x1c2c2c, 1.1);
   const sun = new THREE.DirectionalLight(0xffffff, 2.4);
   sun.castShadow = true;
-  sun.shadow.mapSize.set(2048, 2048);
+  sun.shadow.mapSize.setScalar(wide ? 4096 : 2048);
   sun.shadow.normalBias = 0.02;
   sun.shadow.bias = -0.0005;
   const box = sun.shadow.camera;
-  box.left = box.bottom = -3;
-  box.right = box.top = 3;
+  box.left = box.bottom = wide ? -11 : -3;
+  box.right = box.top = wide ? 11 : 3;
   box.near = 1;
-  box.far = 24;
+  box.far = wide ? 40 : 24;
   // From behind and below the brow, so the outline stands out from the background
   const rim = new THREE.DirectionalLight(0xffffff, 1.5);
   scene.add(sky, sun, sun.target, rim, rim.target);
@@ -160,7 +161,7 @@ export function createStage(scene: THREE.Scene, renderer: THREE.WebGLRenderer): 
       const mood = water ? WATER : SEA_FLOOR;
       dome.material.uniforms.haze!.value.set(mood.fog);
       dome.material.uniforms.top!.value.set(mood.top);
-      scene.fog = new THREE.Fog(mood.fog, mood.fogNear, mood.fogFar);
+      scene.fog = new THREE.Fog(mood.fog, mood.fogNear + (wide ? 12 : 0), mood.fogFar * (wide ? 2.5 : 1));
       floorMaterial.color.set(mood.floor);
       sky.color.set(mood.sky);
       sun.color.set(mood.sun);
@@ -173,7 +174,7 @@ export function createStage(scene: THREE.Scene, renderer: THREE.WebGLRenderer): 
       time.value = seconds;
       dome.position.set(centre.x, 0, centre.z);
       sun.target.position.copy(centre);
-      sun.position.copy(centre).add(new THREE.Vector3(3.5, 9, 5));
+      sun.position.copy(centre).add(new THREE.Vector3(3.5, 9, 5).multiplyScalar(wide ? 1.8 : 1));
       rim.target.position.copy(centre);
       rim.position.copy(centre).add(new THREE.Vector3(-4, 3, -6));
       const at = specks.geometry.getAttribute('position') as THREE.BufferAttribute;

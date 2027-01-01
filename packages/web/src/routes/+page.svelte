@@ -3,6 +3,7 @@
   import CreatureViewer from '$lib/CreatureViewer.svelte';
   import FitnessChart from '$lib/FitnessChart.svelte';
   import ArchiveHeatmap from '$lib/ArchiveHeatmap.svelte';
+  import Zoo from '$lib/Zoo.svelte';
   import Tip from '$lib/Tip.svelte';
   import {
     setup,
@@ -50,9 +51,9 @@
     crossover:
       'How two parents combine. Subtree swaps body branches; LLM-guided asks the model to merge traits (requires ANTHROPIC_API_KEY).',
     selection:
-      'Who breeds. Tournament picks higher fitness; novelty favors unfamiliar behavior even if fitness is lower (encourages diversity).',
+      'Who breeds. Tournament picks higher fitness; novelty favors unfamiliar behavior even if fitness is lower (encourages diversity). A zoo gives every kind of body its turn instead, and uses this only for creatures you have starred.',
     algorithm:
-      'Search strategy. Generational GA replaces the whole population each gen. MAP-Elites keeps a grid of elites across behavior niches.',
+      'Who competes with whom. Zoo: each kind of body competes only with its own kind, so many kinds improve side by side and you can watch them together. One population: everyone competes, and usually one kind of body takes over.',
     population: 'Creatures evaluated per generation (4–64). Larger pops explore more but run slower.',
     generations: 'How many generations to evolve before stopping (1–100).',
     learning:
@@ -77,6 +78,10 @@
   let worker: Worker | null = null;
   let playbackWorker: Worker | null = null;
   let runSeq = 0;
+  /** What the main view shows when there is a zoo: every winner, or the selected creature. */
+  let view: 'zoo' | 'one' = 'zoo';
+  /** The selected creature was chosen by hand. */
+  let picked = false;
   let playbackReq = 0;
   /** Task/encoding used for the active run (for elite persist). */
   let lastEncoding: RunSetup['encoding'] = $setup.encoding;
@@ -231,7 +236,8 @@
       );
       awaitingHuman.set(true);
     }
-    if (cp.engine.archive) archive.set(cp.engine.archive);
+    // Runs saved before kinds of body existed get a new archive with their next generation
+    if (cp.engine.archive?.cells.every((c) => c.limbs)) archive.set(cp.engine.archive);
   }
 
   async function discardPendingResume() {
@@ -305,12 +311,11 @@
           },
         ]);
         population.set(msg.population);
-        const best =
-          msg.population.find((p) => p.fitness.scalarFitness === msg.bestFitness) ??
-          msg.population[0] ??
-          null;
-        selected.set(best);
-        if (best?.fitness.replay) bestReplay.set(best.fitness.replay);
+        // Leave alone a zoo creature that is being looked at
+        if (!(msg.archive && picked)) {
+          selected.set(msg.best);
+          if (msg.best.fitness.replay) bestReplay.set(msg.best.fitness.replay);
+        }
         archive.set(msg.archive ?? null);
         if (msg.reasoning.length) {
           reasoningLog.update((log) =>
@@ -341,8 +346,10 @@
         running.set(false);
         awaitingHuman.set(false);
         population.set(msg.population);
-        selected.set(msg.best);
-        if (msg.best.fitness.replay) bestReplay.set(msg.best.fitness.replay);
+        if (!($archive && picked)) {
+          selected.set(msg.best);
+          if (msg.best.fitness.replay) bestReplay.set(msg.best.fitness.replay);
+        }
         statusMessage.set(`Done — best fitness ${msg.best.fitness.scalarFitness.toFixed(4)}`);
         void clearRunCheckpoint();
         lastEngineCheckpoint = null;
@@ -456,6 +463,8 @@
     reasoningLog.set([]);
     bestReplay.set(null);
     archive.set(null);
+    view = 'zoo';
+    picked = false;
     population.set([]);
     selected.set(null);
     // Ids come from the seed, so another run can reuse them for different creatures
@@ -617,7 +626,11 @@
   }
 
   function selectCreature(c: ScoredGenotype) {
+    // The viewer is about to open: do not let it start on another creature's replay
+    if (view === 'zoo') bestReplay.set(null);
     selected.set(c);
+    picked = true;
+    view = 'one';
     if (c.fitness.replay && c.fitness.replay.length > 0) {
       bestReplay.set(c.fitness.replay);
       return;
@@ -634,13 +647,18 @@
     pw.postMessage(msg);
   }
 
+  /** Turn from the zoo to the selected creature, which may not have been played yet. */
+  function showOne() {
+    if ($selected) selectCreature($selected);
+    view = 'one';
+  }
+
   function selectArchiveCell(cell: ArchiveCellSnapshot) {
     selectCreature({
       genotype: cell.genotype,
       fitness: {
         genotypeId: cell.genotype.id,
         scalarFitness: cell.fitness,
-        behaviorDescriptor: cell.behaviorDescriptor,
       },
     });
   }
@@ -808,7 +826,7 @@
     <Tip text={tips.selection}>
       <label>
         Selection
-        <select bind:value={$setup.selection} disabled={$running}>
+        <select bind:value={$setup.selection} disabled={$running || ($setup.algorithm === 'map-elites' && !$setup.interactive)}>
           <option value="tournament">Tournament</option>
           <option value="novelty">Novelty search</option>
         </select>
@@ -818,8 +836,8 @@
       <label>
         Algorithm
         <select bind:value={$setup.algorithm} disabled={$running}>
-          <option value="generational">Generational GA</option>
-          <option value="map-elites">MAP-Elites</option>
+          <option value="map-elites">Zoo of body kinds (MAP-Elites)</option>
+          <option value="generational">One population (GA)</option>
         </select>
       </label>
     </Tip>
@@ -943,8 +961,18 @@
       <FitnessChart history={$fitnessHistory} />
     </div>
 
-    <div class="viewer-wrap">
-      <CreatureViewer frames={$bestReplay} genotype={$selected?.genotype} taskId={$setup.taskId} />
+    {#if $archive}
+      <div class="views" role="group" aria-label="What to show">
+        <button type="button" class:on={view === 'zoo'} aria-pressed={view === 'zoo'} onclick={() => ((view = 'zoo'), (picked = false))}>Zoo</button>
+        <button type="button" class:on={view === 'one'} aria-pressed={view === 'one'} onclick={showOne}>One creature</button>
+      </div>
+    {/if}
+    <div class="viewer-wrap" class:tall={$archive && view === 'zoo'}>
+      {#if $archive && view === 'zoo'}
+        <Zoo archive={$archive} taskId={lastTaskId} onSelect={selectArchiveCell} />
+      {:else}
+        <CreatureViewer frames={$bestReplay} genotype={$selected?.genotype} taskId={$setup.taskId} />
+      {/if}
     </div>
 
     <div class="pop-grid-wrap">
@@ -979,7 +1007,7 @@
     </div>
 
     {#if $archive}
-      <ArchiveHeatmap archive={$archive} onSelect={selectArchiveCell} />
+      <ArchiveHeatmap archive={$archive} encoding={lastEncoding} onSelect={selectArchiveCell} />
     {/if}
   </section>
 
@@ -1185,6 +1213,22 @@
   .viewer-wrap {
     height: min(42vh, 380px);
     margin: 0.75rem 0;
+  }
+  .viewer-wrap.tall {
+    height: min(62vh, 560px);
+  }
+  .views {
+    display: flex;
+    gap: 0.35rem;
+    margin-top: 0.6rem;
+  }
+  .views button {
+    font-size: 0.78rem;
+    padding: 0.3rem 0.7rem;
+  }
+  .views button.on {
+    border-color: var(--accent);
+    color: var(--accent);
   }
   .pop-label {
     margin: 0.15rem 0 0.45rem;

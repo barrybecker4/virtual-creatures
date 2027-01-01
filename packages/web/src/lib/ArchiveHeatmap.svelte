@@ -1,74 +1,53 @@
 <script lang="ts">
-  import type { ArchiveSnapshot, ArchiveCellSnapshot } from '@vc/engine';
+  import { BUILDS, limbKindsFor, nicheKey, type ArchiveCellSnapshot, type ArchiveSnapshot, type EncodingKind } from '@vc/engine';
 
-  export let archive: ArchiveSnapshot | null = null;
-  export let onSelect: (cell: ArchiveCellSnapshot) => void = () => {};
-
-  $: bins = archive?.binsPerDim ?? 10;
-  $: axes = archive?.axes ?? [
-    { name: 'Behavior X', range: [0, 1] as [number, number] },
-    { name: 'Behavior Y', range: [0, 1] as [number, number] },
-  ];
-  $: cellMap = new Map((archive?.cells ?? []).map((c) => [`${c.x},${c.y}`, c]));
-  $: maxFit = Math.max(0.001, ...(archive?.cells ?? []).map((c) => c.fitness));
-  $: occupied = archive?.occupied ?? 0;
-  $: xs = Array.from({ length: bins }, (_, i) => i);
-  $: ys = Array.from({ length: bins }, (_, i) => bins - 1 - i);
-
-  function cellAt(x: number, y: number): ArchiveCellSnapshot | undefined {
-    return cellMap.get(`${x},${y}`);
+  interface Props {
+    archive: ArchiveSnapshot;
+    encoding: EncodingKind;
+    onSelect?: (cell: ArchiveCellSnapshot) => void;
   }
+  let { archive, encoding, onSelect = () => {} }: Props = $props();
 
-  function colorFor(fit: number): string {
-    const t = Math.max(0, Math.min(1, fit / maxFit));
-    return `hsl(${145 - t * 55} 62% ${14 + t * 40}%)`;
-  }
-
-  function fmt(n: number): string {
-    return n >= 10 ? n.toFixed(0) : n.toFixed(1);
-  }
+  const kinds = $derived(limbKindsFor(encoding));
+  const cells = $derived(new Map(archive.cells.map((c) => [nicheKey(c), c])));
+  const top = $derived(Math.max(0.001, ...archive.cells.map((c) => c.fitness)));
 </script>
 
-<section class="archive" aria-label="MAP-Elites archive">
+<section class="archive" aria-label="Kinds of body found">
   <header class="head">
-    <h3>MAP-Elites archive</h3>
-    <span class="cov">{occupied}/{bins * bins} cells</span>
+    <h3>Kinds of body</h3>
+    <span class="cov">{archive.occupied} of {kinds.length * BUILDS.length} found</span>
   </header>
-  <div class="plot">
-    <span class="ylab">{axes[1].name}</span>
-    <div class="grid-wrap">
-      <span class="tick top">{fmt(axes[1].range[1])}</span>
-      <div
-        class="grid"
-        style:grid-template-columns="repeat({bins}, 1fr)"
-        style:grid-template-rows="repeat({bins}, 1fr)"
-      >
-        {#each ys as y}
-          {#each xs as x}
-            {@const cell = cellAt(x, y)}
-            <button
-              type="button"
-              class="cell"
-              class:filled={!!cell}
-              disabled={!cell}
-              style:background={cell ? colorFor(cell.fitness) : 'transparent'}
-              title={cell
-                ? `${axes[0].name}=${cell.behaviorDescriptor[0]?.toFixed(2)} · ${axes[1].name}=${cell.behaviorDescriptor[1]?.toFixed(2)} · fitness ${cell.fitness.toFixed(3)}`
-                : `empty (${x},${y})`}
-              onclick={() => cell && onSelect(cell)}
-            ></button>
+  <table>
+    <thead>
+      <tr>
+        <td></td>
+        {#each kinds as k (k.id)}<th scope="col">{k.label}</th>{/each}
+      </tr>
+    </thead>
+    <tbody>
+      {#each BUILDS as b (b.id)}
+        <tr>
+          <th scope="row">{b.label}</th>
+          {#each kinds as k (k.id)}
+            {@const cell = cells.get(nicheKey({ limbs: k.id, build: b.id }))}
+            <td>
+              {#if cell}
+                {@const t = Math.max(0, Math.min(1, cell.fitness / top))}
+                <button
+                  type="button"
+                  style:background="hsl({145 - t * 55} 62% {14 + t * 32}%)"
+                  title="Open the best creature of this kind"
+                  onclick={() => onSelect(cell)}>{cell.fitness.toFixed(1)}</button
+                >
+              {/if}
+            </td>
           {/each}
-        {/each}
-      </div>
-      <span class="tick bot">{fmt(axes[1].range[0])}</span>
-    </div>
-  </div>
-  <div class="xrow">
-    <span class="tick">{fmt(axes[0].range[0])}</span>
-    <span class="xlab">{axes[0].name}</span>
-    <span class="tick">{fmt(axes[0].range[1])}</span>
-  </div>
-  <p class="hint">Color = elite fitness in that behavior cell. Click a filled cell to inspect it.</p>
+        </tr>
+      {/each}
+    </tbody>
+  </table>
+  <p class="hint">The best score for each combination of limbs and build. Brighter is better; click a score to open the creature.</p>
 </section>
 
 <style>
@@ -76,6 +55,7 @@
     margin-top: 0.85rem;
     padding-top: 0.75rem;
     border-top: 1px solid var(--line);
+    overflow-x: auto;
   }
   .head {
     display: flex;
@@ -96,66 +76,35 @@
     font-size: 0.72rem;
     color: var(--accent);
   }
-  .plot {
-    display: grid;
-    grid-template-columns: 1.1rem 1fr;
-    gap: 0.35rem;
-    align-items: stretch;
-  }
-  .ylab {
-    writing-mode: vertical-rl;
-    transform: rotate(180deg);
-    font-size: 0.68rem;
-    color: var(--muted);
-    text-align: center;
-  }
-  .grid-wrap {
-    display: flex;
-    flex-direction: column;
-    gap: 0.15rem;
-  }
-  .grid {
-    display: grid;
-    gap: 1px;
-    background: rgba(232, 240, 234, 0.08);
-    border: 1px solid var(--line);
-    border-radius: 6px;
-    overflow: hidden;
-    aspect-ratio: 1;
+  table {
     width: 100%;
-    max-width: 280px;
+    border-spacing: 2px;
+    table-layout: fixed;
   }
-  .cell {
+  th {
+    font-size: 0.66rem;
+    font-weight: 500;
+    line-height: 1.2;
+    color: var(--muted);
+    padding: 0.1rem;
+  }
+  th[scope='row'] {
+    text-align: right;
+    padding-right: 0.4rem;
+  }
+  tbody td {
+    height: 1.7rem;
     padding: 0;
-    border: 0;
-    border-radius: 0;
-    min-height: 0;
-    background: #0a100e;
-    cursor: default;
+    border-radius: 4px;
+    background: rgba(0, 0, 0, 0.18);
   }
-  .cell.filled {
-    cursor: pointer;
-  }
-  .cell.filled:hover {
-    outline: 1px solid var(--accent);
-    outline-offset: -1px;
-  }
-  .tick {
+  button {
+    width: 100%;
+    height: 100%;
+    padding: 0;
+    border-radius: 4px;
     font-family: var(--font-mono);
-    font-size: 0.62rem;
-    color: var(--muted);
-  }
-  .xrow {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    max-width: calc(280px + 1.45rem);
-    padding-left: 1.45rem;
-    margin-top: 0.2rem;
-  }
-  .xlab {
-    font-size: 0.68rem;
-    color: var(--muted);
+    font-size: 0.72rem;
   }
   .hint {
     margin: 0.45rem 0 0;
