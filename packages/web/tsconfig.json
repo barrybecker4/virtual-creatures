@@ -10,11 +10,6 @@
     "checkJs": false,
     "verbatimModuleSyntax": true,
     "resolveJsonModule": true,
-    "isolatedModules": true,
-    "paths": {
-      "$lib": ["./src/lib"],
-      "$lib/*": ["./src/lib/*"]
-    }
-  },
-  "include": ["src/**/*.ts", "src/**/*.svelte", "src/app.d.ts"]
+    "isolatedModules": true
+  }
 }
