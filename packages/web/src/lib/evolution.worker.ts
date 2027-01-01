@@ -3,6 +3,7 @@ import {
   runEvolution,
   type ArchiveSnapshot,
   type EvolutionResumeState,
+  type LLMUsage,
   type RunConfig,
   type ScoredGenotype,
 } from '@vc/engine';
@@ -11,13 +12,13 @@ import { createBrowserEvaluator } from './browserEvaluator';
 export type WorkerIn =
   | {
       type: 'start';
-      config: Omit<RunConfig, 'onGeneration' | 'onAwaitHuman' | 'onCheckpoint' | 'onProgress' | 'evaluator'>;
+      config: Omit<RunConfig, 'onGeneration' | 'onAwaitHuman' | 'onCheckpoint' | 'onProgress' | 'onLlmUsage' | 'llmClient' | 'evaluator'>;
     }
   | {
       type: 'resume';
       config: Omit<
         RunConfig,
-        'onGeneration' | 'onAwaitHuman' | 'onCheckpoint' | 'onProgress' | 'evaluator' | 'resumeFrom'
+        'onGeneration' | 'onAwaitHuman' | 'onCheckpoint' | 'onProgress' | 'onLlmUsage' | 'llmClient' | 'evaluator' | 'resumeFrom'
       >;
       resumeFrom: EvolutionResumeState;
     }
@@ -43,6 +44,7 @@ export type WorkerOut =
       type: 'checkpoint';
       state: EvolutionResumeState;
     }
+  | { type: 'llm'; usage: LLMUsage }
   | { type: 'await-ratings'; generation: number }
   | { type: 'progress'; generation: number; done: number; total: number }
   | { type: 'done'; best: ScoredGenotype; population: ScoredGenotype[] }
@@ -90,6 +92,7 @@ self.onmessage = async (ev: MessageEvent<WorkerIn>) => {
       resumeFrom,
       evaluator,
       recordBestReplay: true,
+      onLlmUsage: (usage) => post({ type: 'llm', usage }),
       onProgress: (progress) => post({ type: 'progress', ...progress }),
       onCheckpoint: async (state) => {
         if (abort || run !== activeRun) return;

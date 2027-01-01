@@ -13,6 +13,7 @@
     population,
     selected,
     reasoningLog,
+    llmUsage,
     bestReplay,
     statusMessage,
     archive,
@@ -28,6 +29,7 @@
   import {
     checkLlmWorker,
     describeLlmSetupProblem,
+    describeLlmUsage,
     setupLlmEncodingError,
     setupUsesLlm,
     type LlmWorkerHealth,
@@ -47,9 +49,9 @@
     encoding:
       'How bodies are represented. Grown: genes for a spine, symmetry and limb types, so one mutation can change every leg at once. Direct graph is an articulated limb tree (Sims-style). CPPN grows soft-body voxel morphology.',
     mutation:
-      'How offspring vary. Random applies GA edits; LLM-guided proposes structural changes via the proxy (requires ANTHROPIC_API_KEY); scheduled mixes macro LLM edits with micro random tweaks.',
+      'How offspring vary. Random GA makes small random changes and is free. LLM-guided asks Claude for every change: it sees the genes, how the parent moved and which recent edits helped. Scheduled hybrid asks for about one change in four, more when progress stalls. Both need an ANTHROPIC_API_KEY in the worker and cost money per call. A failed call falls back to a random change. Not for CPPN bodies.',
     crossover:
-      'How two parents combine. Subtree swaps body branches; LLM-guided asks the model to merge traits (requires ANTHROPIC_API_KEY).',
+      'How two parents combine. Subtree swaps limbs and spines at random. LLM-guided asks Claude which spine, beat and limbs to take from each parent (Direct graph: for a whole merged body). It needs an ANTHROPIC_API_KEY and costs money per call.',
     selection:
       'Who breeds. Tournament picks higher fitness; novelty favors unfamiliar behavior even if fitness is lower (encourages diversity). A zoo gives every kind of body its turn instead, and uses this only for creatures you have starred.',
     algorithm:
@@ -222,6 +224,7 @@
     setup.set({ ...$setup, learningTries: 0, rhythm: 'separate', ...cp.config, humanBlend: $setup.humanBlend });
     fitnessHistory.set(cp.ui.fitnessHistory);
     reasoningLog.set(cp.ui.reasoningLog);
+    llmUsage.set(cp.engine.llm?.usage ?? null);
     currentGeneration.set(cp.ui.currentGeneration);
     cloudRunId.set(cp.ui.cloudRunId);
     lastTaskId = cp.config.taskId;
@@ -292,6 +295,9 @@
       } else if (msg.type === 'progress') {
         const doing = clampTries($setup.learningTries) > 0 && lastEncoding !== 'cppn' ? 'practising' : 'testing';
         statusMessage.set(`Generation ${msg.generation} — ${doing} ${msg.done}/${msg.total}`);
+      } else if (msg.type === 'llm') {
+        llmUsage.set(msg.usage);
+        statusMessage.set(`Generation ${$currentGeneration} — asking the LLM for edits`);
       } else if (msg.type === 'checkpoint') {
         void persistCheckpoint(msg.state);
       } else if (msg.type === 'generation') {
@@ -461,6 +467,7 @@
     lastEngineCheckpoint = null;
     fitnessHistory.set([]);
     reasoningLog.set([]);
+    llmUsage.set(null);
     bestReplay.set(null);
     archive.set(null);
     view = 'zoo';
@@ -772,7 +779,9 @@
       <div class="llm-alert" role="alert">
         <strong>LLM setup required</strong>
         <p>{llmSetupError}</p>
-        {#if llmHealthLoading}
+        {#if llmEncodingError}
+          <!-- Nothing wrong with the worker -->
+        {:else if llmHealthLoading}
           <p class="muted">Checking worker…</p>
         {:else if !llmHealth?.reachable}
           <code>pnpm dev:worker</code>
@@ -953,6 +962,11 @@
       {/if}
     </div>
     <p class="status">{$statusMessage}</p>
+    {#if $llmUsage}
+      <p class="muted" title={$llmUsage.lastProblem ? `Latest problem: ${$llmUsage.lastProblem}` : undefined}>
+        {describeLlmUsage($llmUsage)}
+      </p>
+    {/if}
   </aside>
 
   <section class="panel live">
