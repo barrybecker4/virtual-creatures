@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import type { SimulationState } from '../types.js';
 import {
-  CLIMB_ELEVATION_GATE_X,
   CLIMB_STAIRS_START_X,
   CLIMB_STEP_COUNT,
   CLIMB_STEP_RUN,
+  CLIMB_STEP_WIDTH,
   CLIMB_SUMMIT_Y,
   CLIMB_TARGET,
   climbTask,
@@ -179,7 +179,7 @@ describe('climbTask scoring', () => {
         maxComHeight: 1.2,
       }),
     );
-    expect(approaching.raw?.stage).toBe(1);
+    expect(approaching.raw?.onStairs).toBe(0);
     expect(approaching.scalarFitness).toBeGreaterThan(idle.scalarFitness);
     expect(approaching.scalarFitness).toBeGreaterThan(0.05);
   });
@@ -192,7 +192,7 @@ describe('climbTask scoring', () => {
         maxComHeight: 1.2,
       }),
     );
-    expect(besideWall.raw?.underCliff).toBe(1);
+    expect(besideWall.raw?.beside).toBe(1);
     expect(besideWall.scalarFitness).toBeLessThan(0.05);
   });
 
@@ -236,6 +236,32 @@ describe('climbTask scoring', () => {
         }),
       ).scalarFitness;
     expect(onFirstStep(1.0) - onFirstStep(0.3)).toBeLessThan(0.1);
+  });
+
+  it('pays the same for every step, wherever on the stairs it is taken', () => {
+    const onStep = (n: number, z = 0) =>
+      climbTask.score(
+        baseState({
+          initialComPosition: [0, 0.2, 0],
+          comPosition: [CLIMB_STAIRS_START_X + (n - 0.5) * CLIMB_STEP_RUN, n * 0.12 + 0.2, z],
+          maxComHeight: n * 0.12 + 0.2,
+        }),
+      ).scalarFitness;
+    for (let n = 1; n <= CLIMB_STEP_COUNT; n++) expect(onStep(n)).toBeCloseTo(n, 6);
+    expect(onStep(5, CLIMB_STEP_WIDTH / 2 - 0.1)).toBeCloseTo(5, 6);
+  });
+
+  it('pays nothing past the side of the stairs, even to a body tall enough to overlook them', () => {
+    for (const z of [-1, 1]) {
+      const beside = climbTask.score(
+        baseState({
+          initialComPosition: [0, 1, 0],
+          comPosition: [CLIMB_STAIRS_START_X + 1, 1, z * (CLIMB_STEP_WIDTH / 2 + 0.05)],
+          maxComHeight: 1,
+        }),
+      );
+      expect(beside.scalarFitness).toBe(0);
+    }
   });
 
   it('scores summit arrival highest', () => {

@@ -39,8 +39,6 @@ export {
   CLIMB_SUMMIT_Y,
   CLIMB_SUMMIT_X,
   CLIMB_TARGET,
-  CLIMB_ELEVATION_GATE_RISE,
-  CLIMB_ELEVATION_GATE_X,
   CLIMB_PLATFORM_DEPTH,
 } from './simulation/tasks.js';
 export { simulate, evaluateGenotype, initRapier, setupClimbWorld } from './simulation/simulate.js';

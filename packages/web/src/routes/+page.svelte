@@ -43,7 +43,7 @@
   import { describeBody, describeRhythm, type EvolutionResumeState, type LearningRecord } from '@vc/engine';
 
   const tips = {
-    task: 'Fitness objective. Walk/swim maximize distance; jump maximizes height; reach scores proximity to a target; climb reaches a summit atop stairs (with an elevation gate).',
+    task: 'Fitness objective. Walk/swim maximize distance; jump maximizes height; reach scores proximity to a target; climb earns a point for every step of a staircase.',
     encoding:
       'How bodies are represented. Grown: genes for a spine, symmetry and limb types, so one mutation can change every leg at once. Direct graph is an articulated limb tree (Sims-style). CPPN grows soft-body voxel morphology.',
     mutation:

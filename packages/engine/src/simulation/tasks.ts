@@ -183,7 +183,8 @@ export const SWIM_SURFACE_Y = 2.2;
 export const CLIMB_STEP_RISE = 0.12;
 export const CLIMB_STEP_RUN = 0.45;
 export const CLIMB_STEP_COUNT = 12;
-export const CLIMB_STEP_WIDTH = 1.2;
+/** Wide, because creatures cannot see where they are going and most drift to one side. */
+export const CLIMB_STEP_WIDTH = 4;
 export const CLIMB_STAIRS_START_X = 0.5;
 export const CLIMB_SUMMIT_Y = CLIMB_STEP_COUNT * CLIMB_STEP_RISE;
 export const CLIMB_SUMMIT_X =
@@ -194,8 +195,6 @@ export const CLIMB_TARGET: [number, number, number] = [
   CLIMB_SUMMIT_Y + 0.1,
   0,
 ];
-export const CLIMB_ELEVATION_GATE_RISE = CLIMB_STEP_RISE;
-export const CLIMB_ELEVATION_GATE_X = CLIMB_STAIRS_START_X + 2 * CLIMB_STEP_RUN;
 /** Summit platform extends this far past the last step. */
 export const CLIMB_PLATFORM_DEPTH = 0.6;
 
@@ -212,90 +211,44 @@ export function climbSurfaceY(x: number): number {
 export const climbTask: TaskDefinition = {
   id: 'climb',
   spawnMaxX: CLIMB_STAIRS_START_X - 0.05,
-  description:
-    'Climb the staircase — shaped fitness (approach → height on treads → summit); height dominates once on stairs',
+  description: 'Climb the staircase: half a point for reaching it, then one more for every step',
   environment: 'land',
   score: (state) => {
     const [tx, ty, tz] = CLIMB_TARGET;
     const [comX, cy, cz] = state.comPosition;
     const cx = comX - fallDistance(state);
-    const d = Math.hypot(comX - tx, cy - ty, cz - tz);
-    const initialY = state.initialComPosition[1];
     const surfaceY = climbSurfaceY(cx);
-    const zAlign = Math.max(0, 1 - Math.abs(cz) / (CLIMB_STEP_WIDTH * 0.7));
 
+    const beside =
+      comX >= CLIMB_STAIRS_START_X &&
+      (Math.abs(cz) > CLIMB_STEP_WIDTH / 2 || cy < climbSurfaceY(comX) - 0.15);
     const onStairs =
-      cx >= CLIMB_STAIRS_START_X &&
-      cy >= surfaceY - 0.1 &&
-      cy <= surfaceY + 1.4 &&
-      Math.abs(cz) <= CLIMB_STEP_WIDTH * 0.65;
-    // High-x / low-y = walking beside the stair wall
-    const underCliff = comX >= CLIMB_STAIRS_START_X && cy < climbSurfaceY(comX) - 0.15;
+      !beside && cx >= CLIMB_STAIRS_START_X && cy >= surfaceY - 0.1 && cy <= surfaceY + 1.4;
 
-    // Height climbed, as a share of the staircase: the step under the body or its rise above
-    // the standing start, whichever is greater. Absolute COM height would pay tall bodies for
-    // standing on the first step; rise alone would ignore bodies that climb lying down.
-    const peakGain = Math.max(0, state.maxComHeight - initialY);
-    const climbed = onStairs ? Math.max(surfaceY, cy - initialY) : 0;
-    const heightFrac = Math.min(
-      1,
-      (0.35 * Math.max(climbed, peakGain) + 0.65 * climbed) / CLIMB_SUMMIT_Y,
-    );
-
-    const xAlong = Math.min(
-      1,
-      Math.max(0, (cx - CLIMB_STAIRS_START_X) / Math.max(0.01, CLIMB_SUMMIT_X - CLIMB_STAIRS_START_X)),
-    );
-    const approach = Math.min(1, Math.max(0, cx / Math.max(0.01, CLIMB_STAIRS_START_X)));
-    const weightedD = Math.hypot(cx - tx, 3 * (cy - ty), cz - tz);
-    const reach = Math.max(0, 1 - weightedD / 12);
-
+    // Every step counts the same, so the second is as worth taking as the tenth
+    const steps = onStairs
+      ? Math.min(CLIMB_STEP_COUNT, (cx - CLIMB_STAIRS_START_X) / CLIMB_STEP_RUN)
+      : 0;
+    const approach = Math.min(1, Math.max(0, cx / CLIMB_STAIRS_START_X));
+    const straight = Math.max(0, 1 - Math.abs(cz) / (CLIMB_STEP_WIDTH * 0.7));
     let fitness = 0;
-    let stage = 0; // 0 under-cliff, 1 approach, 2 on-stairs
-    if (!state.exploded) {
-      if (underCliff) {
-        // Negligible — do not reward wall-hugging toward the summit
-        stage = 0;
-        fitness = 0.02 * zAlign;
-      } else if (onStairs) {
-        // Continuous climb reward: height² is primary, forward + summit secondary
-        stage = 2;
-        fitness =
-          0.5 +
-          9.5 *
-            (0.75 * heightFrac * heightFrac + 0.25 * heightFrac * xAlong) *
-            (0.55 + 0.45 * reach);
-      } else {
-        // Approach foot / early ground — gives GA a gradient from 0
-        stage = 1;
-        const hop = Math.min(1, peakGain / (2 * CLIMB_STEP_RISE));
-        fitness = (0.25 * approach + 0.2 * Math.min(1, Math.max(0, cx) / 2) + 0.1 * hop) * zAlign;
-      }
-    }
+    if (!state.exploded && !beside) fitness = onStairs ? 0.5 + steps : 0.5 * approach * straight;
 
-    const raw = {
-      distanceToTarget: d,
-      weightedDistance: weightedD,
-      reachScore: reach * 10,
-      heightFrac,
-      surfaceY,
-      onStairs: onStairs ? 1 : 0,
-      underCliff: underCliff ? 1 : 0,
-      stage,
-      heightGain: peakGain,
-      gatePassed: onStairs && heightFrac > 0.15 ? 1 : 0,
-      span: state.maxSpan,
-      jointError: state.maxJointError,
-      exploded: state.exploded ? 1 : 0,
-      maxHeight: state.maxComHeight,
-    };
-    if (state.exploded) {
-      return { scalarFitness: 0, behaviorDescriptor: [state.maxComHeight, d], raw };
-    }
     return {
-      scalarFitness: Math.max(0, fitness),
-      behaviorDescriptor: [state.maxComHeight, d],
-      raw,
+      scalarFitness: fitness,
+      behaviorDescriptor: [state.maxComHeight, Math.hypot(comX - tx, cy - ty, cz - tz)],
+      raw: {
+        distanceToTarget: Math.hypot(comX - tx, cy - ty, cz - tz),
+        steps,
+        surfaceY,
+        onStairs: onStairs ? 1 : 0,
+        beside: beside ? 1 : 0,
+        heightGain: Math.max(0, state.maxComHeight - state.initialComPosition[1]),
+        span: state.maxSpan,
+        jointError: state.maxJointError,
+        exploded: state.exploded ? 1 : 0,
+        maxHeight: state.maxComHeight,
+      },
     };
   },
 };

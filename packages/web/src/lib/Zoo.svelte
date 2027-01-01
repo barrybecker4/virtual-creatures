@@ -98,6 +98,8 @@
   const stairMaterial = new THREE.MeshStandardMaterial({ color: 0x3d5557, roughness: 0.85 });
   const stairBox = new THREE.BoxGeometry(1, 1, 1);
   const STAIR_GAP = 1.55;
+  /** Only this wide a strip of the stairs is drawn, and it follows the climber sideways. */
+  const STAIR_STRIP = 1.2;
 
   /** Only as many steps as the creature gets to, and a couple more, so they hide less. */
   function createStairs(furthest: number): THREE.Object3D {
@@ -108,12 +110,12 @@
     const m = new THREE.Matrix4();
     for (let i = 0; i < count; i++) {
       const rise = (i + 1) * CLIMB_STEP_RISE;
-      m.makeScale(CLIMB_STEP_RUN, rise, CLIMB_STEP_WIDTH);
+      m.makeScale(CLIMB_STEP_RUN, rise, 1);
       m.setPosition(CLIMB_STAIRS_START_X + (i + 0.5) * CLIMB_STEP_RUN, rise / 2, 0);
       steps.setMatrixAt(i, m);
     }
     if (summit) {
-      m.makeScale(CLIMB_PLATFORM_DEPTH, CLIMB_SUMMIT_Y, CLIMB_STEP_WIDTH);
+      m.makeScale(CLIMB_PLATFORM_DEPTH, CLIMB_SUMMIT_Y, 1);
       m.setPosition(CLIMB_STAIRS_START_X + count * CLIMB_STEP_RUN + CLIMB_PLATFORM_DEPTH / 2, CLIMB_SUMMIT_Y / 2, 0);
       steps.setMatrixAt(count, m);
     }
@@ -288,8 +290,14 @@
         // Climbers go up and away from the viewer
         r.holder.rotation.y = r.plot.rotation.y = shownTask === 'climb' ? Math.PI / 2 : 0;
         if (shownTask === 'climb') {
-          r.holder.position.copy(place);
-          r.plot.position.copy(place);
+          const side = r.recording.steady(t)[1];
+          const edge = CLIMB_STEP_WIDTH / 2;
+          const left = Math.max(-edge, side - STAIR_STRIP / 2);
+          const right = Math.min(edge, side + STAIR_STRIP / 2);
+          r.holder.position.set(place.x - side, 0, place.z);
+          r.plot.visible = right > left;
+          r.plot.scale.z = Math.max(0.01, right - left);
+          r.plot.position.set(place.x + (left + right) / 2 - side, 0, place.z);
         } else {
           const [x, z] = r.recording.steady(t);
           const swim = shownTask === 'swim';

@@ -6,7 +6,7 @@ const DB_VERSION = 1;
 const STORE = 'checkpoint';
 const KEY = 'active';
 /** Raise when scores change meaning, so an old run cannot resume with stale fitness. */
-export const CHECKPOINT_VERSION = 3;
+export const CHECKPOINT_VERSION = 4;
 
 export interface UiCheckpoint {
   fitnessHistory: GenerationSnapshot[];

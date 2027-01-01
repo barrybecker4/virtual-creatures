@@ -37,7 +37,7 @@ function taskHints(
   const early = generation < 20;
   if (taskId === 'climb') {
     return [
-      `Climb fitness is shaped: small credit for approaching the stair foot, then height² on the treads dominates, with a summit bonus. Walking beside the stair wall scores ~0.`,
+      `Climb fitness: up to 0.5 for approaching the stairs, then one point per step climbed. Ending up beside the stairs scores 0.`,
       `Stairs rise along +X (${CLIMB_STEP_COUNT} steps); reward multi-limb stepping, segmented legs that reach forward/up, and stable footholds on successive treads.`,
       `Explore bipeds, multipods, and jointed multi-segment legs. Prefer limbs that can plant on higher steps without tumbling off sideways.`,
       `Leg attachments should reach toward the ground and slightly forward (+X). You CAN set each child's position/rotation.`,
