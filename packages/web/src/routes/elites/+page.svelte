@@ -20,7 +20,7 @@
   let loading = $state(true);
   let busy = $state(false);
   let filterTask = $state<'walk' | 'jump' | 'reach' | 'swim' | 'climb' | ''>($setup.taskId);
-  let filterEncoding = $state<EncodingKind | ''>($setup.encoding);
+  let filterEncoding = $state<EncodingKind | ''>('');
   let selected = $state<EliteRow | null>(null);
 
   function canPlay(item: EliteRow): item is EliteRow & { genotype: Genotype } {

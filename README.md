@@ -18,7 +18,7 @@ pnpm install
 pnpm test                 # engine unit + physics tests
 pnpm engine:run           # headless evolution CLI
 pnpm engine:run -- --task swim --learning-tries 8   # practice runs per new creature, 0 = off
-pnpm engine:run -- --task swim --encoding developmental  # developmental | direct-graph | cppn
+pnpm engine:run -- --task swim --encoding developmental  # developmental (default) | direct-graph | cppn
 pnpm engine:run -- --task walk --rhythm sensing     # separate | linked | sensing
 pnpm engine:run -- --encoding cppn --mutation random --generations 6
 pnpm eval                 # strategy comparison harness (Phase 8)

@@ -22,7 +22,7 @@ async function main() {
     throw new Error(`--rhythm must be separate, linked or sensing, not ${rhythm}`);
   }
   const taskId = arg('task', 'walk')!;
-  const encoding = arg('encoding', 'direct-graph') as EncodingKind;
+  const encoding = arg('encoding', 'developmental') as EncodingKind;
   if (!['direct-graph', 'cppn', 'developmental'].includes(encoding)) {
     throw new Error(`--encoding must be direct-graph, cppn or developmental, not ${encoding}`);
   }

@@ -47,7 +47,7 @@ export interface GenerationSnapshot {
 
 export const setup = writable<RunSetup>({
   taskId: 'walk',
-  encoding: 'direct-graph',
+  encoding: 'developmental',
   mutation: 'random',
   crossover: 'subtree',
   selection: 'tournament',
