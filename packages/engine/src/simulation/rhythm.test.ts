@@ -4,7 +4,7 @@ import { asDirectGraph, createSeedDirectGraph, createWalkSeed } from '../encodin
 import { linkedDrive, withRhythm } from '../encodings/rhythmGenes.js';
 import type { Genotype, NeuronSpec, RigidPart } from '../types.js';
 import { createRng } from '../util/rng.js';
-import { LinkedRhythm, type Senses } from './rhythm.js';
+import { beatFrequency, LinkedRhythm, type Senses } from './rhythm.js';
 import { evaluateGenotype } from './simulate.js';
 
 const DT = 1 / 60;
@@ -39,6 +39,27 @@ describe('linked rhythm', () => {
   it('runs a joint with ratio 2 at twice the beat', () => {
     const r = new LinkedRhythm([part('root'), part('a', 'root', { ratio: 2 })], { frequency: 1 });
     expect(r.drive('a', 0.1).command).toBeCloseTo(r.drive('a', 0.6).command, 9);
+  });
+
+  it('snaps one way and eases back, on the same beat', () => {
+    const jumper = { frequency: 1, pushOff: true };
+    const make = (rhythm: typeof jumper | { frequency: number }, snap?: number) =>
+      new LinkedRhythm([part('root'), part('a', 'root', { snap })], rhythm);
+    const snappy = make(jumper, 1);
+    expect(snappy.drive('a', 0.03).velocity).toBeGreaterThan(2 * make(jumper).drive('a', 0.03).velocity);
+    for (const t of [0.1, 0.4, 0.7]) {
+      expect(snappy.drive('a', t + 1).command).toBeCloseTo(snappy.drive('a', t).command, 9);
+      // The velocity given to the motor is the true slope of the movement
+      const slope = (Math.atanh(snappy.drive('a', t + 1e-5).command) - Math.atanh(snappy.drive('a', t - 1e-5).command)) / 2e-5;
+      expect(snappy.drive('a', t).velocity).toBeCloseTo(slope, 3);
+      expect(make({ frequency: 1 }, 1).drive('a', t)).toEqual(make({ frequency: 1 }).drive('a', t));
+    }
+  });
+
+  it('lets only jumpers beat faster', () => {
+    expect(beatFrequency({ frequency: 2.2 })).toBe(1.6);
+    expect(beatFrequency({ frequency: 2.2, pushOff: true })).toBe(2.2);
+    expect(beatFrequency({ frequency: 9, pushOff: true })).toBe(2.4);
   });
 
   it('ignores touch and tilt while every gain is zero', () => {

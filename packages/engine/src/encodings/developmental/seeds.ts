@@ -3,10 +3,9 @@ import type { Genotype, RhythmKind } from '../../types.js';
 import { clamp, pick, uuid } from '../../util/rng.js';
 import {
   ARMS,
-  LIMB_DRIVE_RANGES,
+  driveRanges,
   LIMB_RANGES,
   PLAN_RANGES,
-  SPINE_DRIVE_RANGES,
   SPINE_RANGES,
   type DevelopmentalData,
   type GeneRange,
@@ -228,9 +227,26 @@ function int(rng: () => number, lo: number, hi: number): number {
 function shake<T extends object>(genes: T, ranges: Partial<Record<keyof T, GeneRange>>, rng: () => number, steps: number): void {
   for (const key of Object.keys(ranges) as Array<keyof T>) {
     const { lo, hi, step, turn } = ranges[key]!;
-    const moved = (genes[key] as number) + (rng() * 2 - 1) * steps * step;
+    const moved = ((genes[key] as number | undefined) ?? 0) + (rng() * 2 - 1) * steps * step;
     const span = hi - lo;
     genes[key] = (turn ? lo + ((((moved - lo) % span) + span) % span) : clamp(moved, lo, hi)) as T[keyof T];
+  }
+}
+
+/** Have every limb push down at the same moment, with the legs pointing more at the ground. */
+function pushTogether(data: DevelopmentalData, rng: () => number): void {
+  data.rhythm.frequency = 1.1 + rng() * 0.5;
+  const phase = rng() * 2 * PI;
+  for (const limb of data.limbs) {
+    limb.swing = limb.flex = ((rng() - 0.5) * 0.6 + PI) % PI;
+    limb.droop = clamp(limb.droop + 0.3, LIMB_RANGES.droop.lo, LIMB_RANGES.droop.hi);
+    Object.assign(limb.drive, {
+      phase,
+      along: 0,
+      sides: 0,
+      amplitude: 0.9 + rng() * 0.8,
+      wave: (rng() - 0.5) * 0.8,
+    });
   }
 }
 
@@ -256,15 +272,18 @@ export function createSeedDevelopmental(
     })),
     rhythm: { frequency: taskId === 'swim' ? 0.8 + rng() * 0.8 : 0.6 + rng() * 0.9, ...(rhythm === 'sensing' ? { sensing: true } : {}) },
   };
+  if (taskId === 'jump') data.rhythm.pushOff = true;
 
-  const { touchPhase: _t, touchOffset: _o, pitchOffset: _p, rollOffset: _r, ...moves } = LIMB_DRIVE_RANGES;
+  const ranges = driveRanges(data.rhythm);
+  const { touchPhase: _t, touchOffset: _o, pitchOffset: _p, rollOffset: _r, ...moves } = ranges.limb;
   shake(data.plan, PLAN_RANGES, rng, 1);
   shake(data.spine, SPINE_RANGES, rng, 1);
-  shake(data.spine.drive, SPINE_DRIVE_RANGES, rng, 1);
+  shake(data.spine.drive, ranges.spine, rng, 1);
   for (const limb of data.limbs) {
     shake(limb, LIMB_RANGES, rng, 1);
     shake(limb.drive, moves, rng, 1);
   }
+  if (data.rhythm.pushOff) pushTogether(data, rng);
   const id = uuid(rng);
   data.look = randomLook(id);
   return {

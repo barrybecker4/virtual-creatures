@@ -28,6 +28,7 @@ function describeSharedRhythm({ rhythm, plan, spine, limbs }: DevelopmentalData)
     else if (facing < -0.8) out.push(ring ? 'neighbouring arms alternate' : 'left and right limbs alternate');
     else out.push('limbs take turns');
   }
+  if (rhythm.pushOff && limbs.some((l) => Math.abs(l.drive.snap ?? 0) > 0.4)) out.push('snaps one way and eases back');
   if (rhythm.sensing && limbs.some((l) => SENSE_GENES.some((g) => Math.abs(l.drive[g]) > 0.05))) {
     out.push('senses the ground or tilt');
   }

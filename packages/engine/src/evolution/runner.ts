@@ -1,4 +1,5 @@
 import { createSeedCppn } from '../encodings/cppn.js';
+import { withoutPushOff } from '../encodings/developmental/genome.js';
 import { createSeedDevelopmental } from '../encodings/developmental/seeds.js';
 import { createSeedDirectGraph } from '../encodings/directGraph.js';
 import { SimpleGenerationalGA } from './algorithms.js';
@@ -293,7 +294,7 @@ export function seedPopulation(
 
   const out: Genotype[] = [];
   for (const elite of pickEliteSlots(elites, eliteCount, rng)) {
-    out.push(cloneEliteSeed(elite, rng));
+    out.push(cloneEliteSeed(getTask(taskId).allowsPushOff ? elite : withoutPushOff(elite), rng));
   }
   while (out.length < n) {
     if (encoding === 'cppn') out.push(createSeedCppn(rng, 0));

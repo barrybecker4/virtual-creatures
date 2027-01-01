@@ -5,8 +5,7 @@ import {
   ARMS,
   asDevelopmental,
   bodyGenes,
-  FREQUENCY_RANGE,
-  LIMB_DRIVE_RANGES,
+  driveRanges,
   LIMB_RANGES,
   MAX_BRANCHES,
   MAX_EVERY,
@@ -16,7 +15,6 @@ import {
   MAX_SPINE,
   PLAN_RANGES,
   SENSE_GENES,
-  SPINE_DRIVE_RANGES,
   SPINE_RANGES,
   type DevelopmentalData,
   type GeneRange,
@@ -33,7 +31,7 @@ type Knob = (steps: number) => void;
 function knobs<T extends object>(genes: T, ranges: Partial<Record<keyof T, GeneRange>>): Knob[] {
   return (Object.keys(ranges) as Array<keyof T>).map((key) => (steps) => {
     const { lo, hi, step, turn } = ranges[key]!;
-    const moved = (genes[key] as number) + steps * step;
+    const moved = ((genes[key] as number | undefined) ?? 0) + steps * step;
     genes[key] = (turn ? lo + wrapTo(moved - lo, hi - lo) : clamp(moved, lo, hi)) as T[keyof T];
   });
 }
@@ -47,12 +45,12 @@ const P_SENSES = 0.3;
 
 /** Genes that move the body without shaping it. Each one acts on every joint it is shared by. */
 function movementKnobs(data: DevelopmentalData, rng: () => number): Knob[] {
-  const spine = data.spine.segments > 1 || data.spine.tail !== 'none' ? knobs(data.spine.drive, SPINE_DRIVE_RANGES) : [];
+  const { frequency, spine: spineRanges, limb: ranges } = driveRanges(data.rhythm);
+  const spine = data.spine.segments > 1 || data.spine.tail !== 'none' ? knobs(data.spine.drive, spineRanges) : [];
   const senses = data.rhythm.sensing && rng() < P_SENSES;
-  const ranges: Partial<typeof LIMB_DRIVE_RANGES> = { ...LIMB_DRIVE_RANGES };
-  if (!senses) for (const gene of SENSE_GENES) delete ranges[gene];
+  if (!senses) for (const gene of SENSE_GENES) delete (ranges as Partial<typeof ranges>)[gene];
   return [
-    ...knobs(data.rhythm, { frequency: FREQUENCY_RANGE }),
+    ...knobs(data.rhythm, { frequency }),
     ...spine,
     ...data.limbs.flatMap((l) => knobs(l.drive, ranges)),
   ];

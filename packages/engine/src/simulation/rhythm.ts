@@ -16,13 +16,28 @@ export interface JointDrive {
 }
 
 const DEFAULT_FREQUENCY = 0.7;
+/** Fastest beat (per second), and the faster one jumpers are allowed. */
+export const MAX_BEAT = 1.6;
+export const MAX_PUSH_OFF_BEAT = 2.4;
 /** Smooths touch so a foot chattering on the ground does not jerk the rhythm (seconds). */
 const TOUCH_SMOOTHING = 0.05;
 /** How quickly a joint pushed off beat by touch drifts back to its place (seconds). */
 const REJOIN_TIME = 1;
 
 export function beatFrequency(rhythm?: BodyRhythm): number {
-  return Math.min(1.6, Math.max(0.15, rhythm?.frequency ?? DEFAULT_FREQUENCY));
+  const fastest = rhythm?.pushOff ? MAX_PUSH_OFF_BEAT : MAX_BEAT;
+  return Math.min(fastest, Math.max(0.15, rhythm?.frequency ?? DEFAULT_FREQUENCY));
+}
+
+/**
+ * Hurry through one half of the cycle and linger in the other, keeping the same beat.
+ * `rate` is how fast the new phase runs relative to the even one.
+ */
+export function snapPhase(phase: number, snap: number): { phase: number; rate: number } {
+  if (snap === 0) return { phase, rate: 1 };
+  const k = Math.exp(snap);
+  const [c, s] = [Math.cos(phase / 2), k * Math.sin(phase / 2)];
+  return { phase: 2 * Math.atan2(s, c), rate: k / (c * c + s * s) };
 }
 
 /** Whether a joint drives at this point of its sine wave: duty 1 always, 0.5 the upper half. */
@@ -57,11 +72,13 @@ export class LinkedRhythm {
   private readonly joints: LinkedJoint[] = [];
   private readonly byPart = new Map<string, LinkedJoint>();
   private readonly beat: number;
+  private readonly snaps: boolean;
   private lean = { pitch: 0, roll: 0 };
 
   /** `parts` must list parents before children, as decoding does. */
   constructor(parts: RigidPart[], rhythm: BodyRhythm | undefined) {
     this.beat = 2 * Math.PI * beatFrequency(rhythm);
+    this.snaps = !!rhythm?.pushOff;
     const above = new Map<string, LinkedJoint | undefined>();
     const chain = new Map<string, LinkedJoint[]>();
     for (const part of parts) {
@@ -124,7 +141,7 @@ export class LinkedRhythm {
   drive(partId: string, t: number): JointDrive {
     const j = this.byPart.get(partId)!;
     const { amplitude = 0.6, dutyCycle = 1, offset = 0, ratio = 1 } = j.genes;
-    const phase = this.phaseAt(partId, t);
+    const { phase, rate } = snapPhase(this.phaseAt(partId, t), this.snaps ? (j.genes.snap ?? 0) : 0);
     const sine = Math.sin(phase);
     const on = driving(sine, Math.min(1, Math.max(0.15, dutyCycle))) ? amplitude : 0;
     const rest =
@@ -134,7 +151,7 @@ export class LinkedRhythm {
       (j.genes.rollOffset ?? 0) * this.lean.roll;
     return {
       command: Math.tanh(rest + on * sine),
-      velocity: on * Math.cos(phase) * (this.beat * ratio + j.shiftRate),
+      velocity: on * Math.cos(phase) * (this.beat * ratio + j.shiftRate) * rate,
     };
   }
 }

@@ -33,6 +33,8 @@ export interface NeuronSpec {
   ratio?: 1 | 2;
   /** Resting position within the joint's travel (-1 to 1). */
   offset?: number;
+  /** Quick one way and slow the other (see `BodyRhythm.pushOff`). 0 = an even swing. */
+  snap?: number;
   /** Ground contact beyond this joint speeds or slows its rhythm (rad/s). 0 = ignores touch. */
   touchPhase?: number;
   /** Shift of the resting position while touching the ground. */
@@ -48,6 +50,8 @@ export interface BodyRhythm {
   frequency: number;
   /** Whether joints also carry touch and tilt gains for evolution to tune. */
   sensing?: boolean;
+  /** A jumper's rhythm: joints may snap, and the beat may be faster. Ignored in other tasks. */
+  pushOff?: boolean;
 }
 
 /** How new creatures time their joints. */

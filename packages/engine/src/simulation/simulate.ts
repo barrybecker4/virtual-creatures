@@ -491,12 +491,15 @@ export async function simulate(opts: SimulateOptions): Promise<FitnessResult> {
   const limbHandles = handles.filter((h) => h.partId !== rootHandle.partId);
   state.limbCount = limbHandles.length;
 
+  // A jumper tried at anything else moves by the same rules as everyone there
+  const ownRhythm = opts.phenotype.controller.rhythm;
+  const bodyRhythm = ownRhythm && { ...ownRhythm, pushOff: ownRhythm.pushOff && opts.task.allowsPushOff };
   const stall =
     opts.task.stall && opts.earlyExit !== false && !opts.recordReplay
-      ? new StallDetector(opts.task.stall, longestCycleSeconds(opts.phenotype.controller), dt)
+      ? new StallDetector(opts.task.stall, longestCycleSeconds({ ...opts.phenotype.controller, rhythm: bodyRhythm }), dt)
       : undefined;
 
-  const rhythm = new LinkedRhythm(parts, opts.phenotype.controller.rhythm);
+  const rhythm = new LinkedRhythm(parts, bodyRhythm);
   const touching: Senses['touching'] = (partId) => touchingGround(world, byPartId.get(partId)!);
 
   for (let step = 0; step < maxSteps; step++) {

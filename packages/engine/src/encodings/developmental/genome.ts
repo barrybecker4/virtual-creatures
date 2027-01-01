@@ -1,5 +1,6 @@
 import type { LookGenes } from '../../appearance/look.js';
-import type { Genotype, NeuronSpec } from '../../types.js';
+import { MAX_BEAT, MAX_PUSH_OFF_BEAT } from '../../simulation/rhythm.js';
+import type { BodyRhythm, Genotype, NeuronSpec } from '../../types.js';
 
 /**
  * A compact recipe that grows into a body (see grow.ts). Every gene is shared by all the parts
@@ -11,7 +12,7 @@ export interface DevelopmentalData {
   spine: SpineGenes;
   limbs: LimbGenes[];
   /** Beat shared by the whole body. */
-  rhythm: { frequency: number; sensing?: boolean };
+  rhythm: BodyRhythm;
   /** Colours, markings and eyes. Absent on creatures saved before there were any. */
   look?: LookGenes;
 }
@@ -57,6 +58,7 @@ export interface SpineDrive {
   /** Delay from each joint to the next one toward the tail (rad). */
   wave: number;
   offset: number;
+  snap?: number;
 }
 
 export type TipKind = 'none' | 'fin' | 'paddle' | 'claw' | 'tentacle';
@@ -117,6 +119,8 @@ export interface LimbDrive {
   flexAmplitude: number;
   dutyCycle: number;
   offset: number;
+  /** Quick one way and slow the other. Only jumpers have it. */
+  snap?: number;
   ratio: 1 | 2;
   touchPhase: number;
   touchOffset: number;
@@ -176,15 +180,15 @@ export const LIMB_RANGES: Ranges<LimbGenes, 'lineage' | 'every' | 'segments' | '
   spread: { lo: 0.3, hi: 0.9, step: 0.12 },
 };
 
-export const FREQUENCY_RANGE: GeneRange = { lo: 0.2, hi: 1.6, step: 0.2 };
+const FREQUENCY_RANGE: GeneRange = { lo: 0.2, hi: MAX_BEAT, step: 0.2 };
 
-export const SPINE_DRIVE_RANGES: Ranges<SpineDrive> = {
+const SPINE_DRIVE_RANGES: Ranges<SpineDrive> = {
   amplitude: { lo: 0, hi: 2, step: 0.25 },
   wave: { lo: -2.5, hi: 2.5, step: 0.4 },
   offset: { lo: -0.6, hi: 0.6, step: 0.1 },
 };
 
-export const LIMB_DRIVE_RANGES: Ranges<LimbDrive, 'ratio'> = {
+const LIMB_DRIVE_RANGES: Ranges<LimbDrive, 'ratio'> = {
   phase: TURN,
   along: { lo: -Math.PI, hi: Math.PI, step: 0.5 },
   sides: TURN,
@@ -198,6 +202,28 @@ export const LIMB_DRIVE_RANGES: Ranges<LimbDrive, 'ratio'> = {
   pitchOffset: { lo: -3, hi: 3, step: 0.5 },
   rollOffset: { lo: -3, hi: 3, step: 0.5 },
 };
+
+const SNAP: GeneRange = { lo: -1.1, hi: 1.1, step: 0.3 };
+
+/** The movement genes a body can evolve; jumpers have a few more than others. */
+export function driveRanges({ pushOff }: Pick<BodyRhythm, 'pushOff'>) {
+  const snap: { snap?: GeneRange } = pushOff ? { snap: SNAP } : {};
+  return {
+    frequency: pushOff ? { ...FREQUENCY_RANGE, hi: MAX_PUSH_OFF_BEAT } : FREQUENCY_RANGE,
+    spine: { ...SPINE_DRIVE_RANGES, ...snap },
+    limb: { ...LIMB_DRIVE_RANGES, ...snap },
+  };
+}
+
+/** The same creature with an ordinary rhythm, for breeding in tasks where jumpers' genes do nothing. */
+export function withoutPushOff(genotype: Genotype): Genotype {
+  if (genotype.encoding !== 'developmental' || !asDevelopmental(genotype).rhythm.pushOff) return genotype;
+  const data = structuredClone(asDevelopmental(genotype));
+  delete data.rhythm.pushOff;
+  data.rhythm.frequency = Math.min(MAX_BEAT, data.rhythm.frequency);
+  for (const { drive } of [data.spine, ...data.limbs]) delete drive.snap;
+  return { ...genotype, data };
+}
 
 export const SENSE_GENES = ['touchPhase', 'touchOffset', 'pitchOffset', 'rollOffset'] as const;
 

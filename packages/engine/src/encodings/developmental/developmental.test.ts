@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { createNodeEvaluator } from '../../cli/nodeEvaluator.js';
 import { bodyAge, sameBody } from '../../evolution/bodyAge.js';
 import { learnController } from '../../evolution/learning.js';
-import { runEvolution, type EvolutionResumeState, type RunConfig } from '../../evolution/runner.js';
+import { runEvolution, seedPopulation, type EvolutionResumeState, type RunConfig } from '../../evolution/runner.js';
 import { addVec3, rotateVec, subVec3, worldToLocal, type Vec3 } from '../../kinematics/bodyKinematics.js';
 import { RandomMutation } from '../../operators/randomMutation.js';
 import { SubtreeCrossover } from '../../operators/subtreeCrossover.js';
@@ -13,7 +13,7 @@ import { createRng } from '../../util/rng.js';
 import { decode } from '../decode.js';
 import { describeRhythm } from '../describeRhythm.js';
 import { describeBody } from './describe.js';
-import { asDevelopmental } from './genome.js';
+import { asDevelopmental, withoutPushOff } from './genome.js';
 import { MAX_PARTS, partOverlap } from './grow.js';
 import { createSeedDevelopmental, LAND_PLANS, WATER_PLANS, type BodyPlanName } from './seeds.js';
 
@@ -232,4 +232,64 @@ describe('evolving grown bodies', () => {
     });
     expect(run.best.fitness.scalarFitness).toBeGreaterThan(0);
   }, 60_000);
+});
+
+describe('jumpers', () => {
+  const jumper = (s = 3) => {
+    const g = seed('starfish', s, 'jump');
+    const { rhythm, limbs } = asDevelopmental(g);
+    rhythm.frequency = 2.2;
+    for (const l of limbs) l.drive.snap = 1;
+    return g;
+  };
+  const score = async (g: Genotype, task: string) => (await evaluateGenotype(g, task)).scalarFitness;
+
+  it('start out pushing with every limb at once', () => {
+    for (let s = 0; s < 20; s++) {
+      const { rhythm, limbs } = asDevelopmental(seed(undefined, s, 'jump'));
+      expect(rhythm.pushOff).toBe(true);
+      expect(new Set(limbs.map((l) => l.drive.phase)).size).toBeLessThanOrEqual(1);
+      for (const l of limbs) expect([l.drive.sides, l.drive.along]).toEqual([0, 0]);
+      for (const task of ['walk', 'reach', 'climb', 'swim']) {
+        expect(asDevelopmental(seed(undefined, s, task)).rhythm.pushOff).toBeUndefined();
+      }
+    }
+  });
+
+  it('use their rhythm for jumping and nothing else', async () => {
+    const plain = jumper();
+    delete asDevelopmental(plain).rhythm.pushOff;
+    expect(await score(jumper(), 'jump')).not.toBe(await score(plain, 'jump'));
+    for (const task of ['walk', 'reach', 'climb', 'swim']) expect(await score(jumper(), task)).toBe(await score(plain, task));
+  });
+
+  it('become ordinary creatures when they start off a run in another task', async () => {
+    const options = { eliteFraction: 1, seedElites: [jumper()] };
+    const [walker] = seedPopulation('developmental', 1, createRng(1), 'walk', options);
+    expect(asDevelopmental(walker!).rhythm).toEqual({ frequency: 1.6 });
+    expect(JSON.stringify(walker!.data)).not.toContain('snap');
+    expect(await score(walker!, 'walk')).toBe(await score(jumper(), 'walk'));
+    const [kept] = seedPopulation('developmental', 1, createRng(1), 'jump', options);
+    expect(asDevelopmental(kept!).rhythm.pushOff).toBe(true);
+    expect(withoutPushOff(seed())).toEqual(seed());
+  });
+
+  it('pass the push-off genes on and keep them within bounds', async () => {
+    const rng = createRng(4);
+    const mutation = new RandomMutation();
+    let g = seed('starfish', 2, 'jump');
+    const snaps = new Set<number>();
+    for (let i = 0; i < 150; i++) {
+      g = await mutation.mutate(g, context(rng, i, 'jump'));
+      if (i % 5 === 0) g = await new SubtreeCrossover().crossover(g, seed(undefined, i, 'jump'), context(rng, i, 'jump'));
+      const { rhythm, limbs } = asDevelopmental(g);
+      expect(rhythm.pushOff).toBe(true);
+      expect(rhythm.frequency).toBeLessThanOrEqual(2.4);
+      for (const l of limbs) {
+        expect(Math.abs(l.drive.snap ?? 0)).toBeLessThanOrEqual(1.1);
+        snaps.add(l.drive.snap ?? 0);
+      }
+    }
+    expect(snaps.size).toBeGreaterThan(5);
+  });
 });

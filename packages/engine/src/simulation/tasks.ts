@@ -17,6 +17,8 @@ export interface TaskDefinition {
   setupWorld?: (world: unknown) => void;
   /** Creatures start with every part behind this world X (keeps them clear of obstacles). */
   spawnMaxX?: number;
+  /** Let bodies use a jumper's rhythm, if they have one. */
+  allowsPushOff?: boolean;
   /** Stop simulating creatures that are going nowhere; omit to always run in full. */
   stall?: StallRule;
 }
@@ -122,6 +124,7 @@ export const walkTask: TaskDefinition = {
 
 export const jumpTask: TaskDefinition = {
   id: 'jump',
+  allowsPushOff: true,
   // Only jump: its peak is already banked by the time a body settles. Elsewhere, rules
   // strict enough to spare slow starters saved under 15%, so those modes always run in full.
   stall: { minSeconds: 3, minProgress: 0.02, cycles: 1 },

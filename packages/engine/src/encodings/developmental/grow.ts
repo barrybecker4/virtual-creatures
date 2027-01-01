@@ -164,7 +164,7 @@ function growSpine(data: DevelopmentalData): { segments: SpineSegment[]; tail: R
         ...placed(hinge, rotation, 'capsule', dims, radius / 2),
         parentId: from.part.id,
         joint: joint(toTail, hinge),
-        neurons: [linked({ delay: step, amplitude: s.drive.amplitude, offset: s.drive.offset })],
+        neurons: [linked({ delay: step, amplitude: s.drive.amplitude, offset: s.drive.offset, snap: s.drive.snap })],
         anatomy: shape,
       },
     };
@@ -189,7 +189,7 @@ function growSpine(data: DevelopmentalData): { segments: SpineSegment[]; tail: R
       ...placed(hinge, rotation, 'box', [0.2 * scale, 0.22 * scale, BLADE_THICKNESS], 0),
       parentId: before.id,
       joint: { ...joint(true, hinge)!, axis: rotateVec(turn(1, -s.tailTwist), bend(true)) },
-      neurons: [linked({ delay, amplitude: s.drive.amplitude, offset: s.drive.offset })],
+      neurons: [linked({ delay, amplitude: s.drive.amplitude, offset: s.drive.offset, snap: s.drive.snap })],
       anatomy: {
         role: 'fin',
         segment: count + i,
@@ -281,6 +281,7 @@ function growLimb(limb: LimbGenes, index: number, detail: LimbDetail, scale: num
           ratio: drive.ratio,
           amplitude: parent ? drive.flexAmplitude : drive.amplitude,
           dutyCycle: drive.dutyCycle,
+          snap: drive.snap,
           offset: parent ? 0 : drive.offset,
           ...(parent ? {} : senses),
         }),
