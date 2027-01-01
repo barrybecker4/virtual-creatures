@@ -18,6 +18,8 @@ export interface PlanGenes {
   symmetry: 'bilateral' | 'radial';
   /** Limbs in a full ring: around a radial body, or in a crown at either end of a spine. */
   arms: number;
+  /** Scale of the whole body, so every part can grow or shrink together. */
+  size: number;
 }
 
 export interface SpineGenes {
@@ -39,6 +41,8 @@ export interface SpineGenes {
   /** Travel of each joint either way (rad). */
   range: number;
   tail: 'none' | 'fin';
+  /** Hinged sections of the tail fin; a longer one ripples. */
+  tailSections: number;
   tailSize: number;
   /** Turn of the tail fin: 0 = flat like a whale's, a quarter turn = upright like a fish's. */
   tailTwist: number;
@@ -85,6 +89,8 @@ export interface LimbGenes {
   range: number;
 
   tip: TipKind;
+  /** Hinged sections of a fin, paddle or tentacle. */
+  tipSections: number;
   tipSize: number;
   /** Turn of a fin or paddle about the limb (rad). */
   tipTwist: number;
@@ -130,7 +136,11 @@ const QUARTER = Math.PI / 2;
 const TURN: GeneRange = { lo: 0, hi: 2 * Math.PI, step: 0.6, turn: true };
 
 /** Smoothly varying genes. Whole-number ones change by structural mutation instead. */
-export const SPINE_RANGES: Ranges<SpineGenes, 'segments'> = {
+export const PLAN_RANGES: Ranges<PlanGenes, 'arms'> = {
+  size: { lo: 0.7, hi: 1.8, step: 0.15 },
+};
+
+export const SPINE_RANGES: Ranges<SpineGenes, 'segments' | 'tailSections'> = {
   length: { lo: 0.1, hi: 0.4, step: 0.05 },
   radius: { lo: 0.045, hi: 0.2, step: 0.02 },
   bulge: { lo: 0, hi: 1, step: 0.2 },
@@ -144,7 +154,7 @@ export const SPINE_RANGES: Ranges<SpineGenes, 'segments'> = {
   tailTwist: { lo: 0, hi: QUARTER, step: 0.35 },
 };
 
-export const LIMB_RANGES: Ranges<LimbGenes, 'lineage' | 'every' | 'segments' | 'branches'> = {
+export const LIMB_RANGES: Ranges<LimbGenes, 'lineage' | 'every' | 'segments' | 'branches' | 'tipSections'> = {
   from: { lo: 0, hi: 1, step: 0.2 },
   to: { lo: 0, hi: 1, step: 0.2 },
   gradient: { lo: -1, hi: 1, step: 0.25 },
@@ -195,6 +205,7 @@ export const ARMS = { lo: 3, hi: 8 };
 export const MAX_LIMB_TYPES = 4;
 export const MAX_LIMB_SEGMENTS = 4;
 export const MAX_BRANCHES = 3;
+export const MAX_SECTIONS = 3;
 export const MAX_EVERY = 3;
 
 export function asDevelopmental(g: Genotype): DevelopmentalData {

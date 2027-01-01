@@ -23,6 +23,6 @@ export function describeBody(genotype: Genotype): string | undefined {
     const all = own.every((p) => p.anatomy!.role === 'tentacle');
     out.push(all ? `${count} tentacles` : `${count} limbs${tip ? ` with ${tip}` : ''}`);
   });
-  if (parts.some((p) => p.id === 'tail')) out.push('a tail fin');
+  if (parts.some((p) => p.id === 'tail0')) out.push('a tail fin');
   return out.join(', ');
 }

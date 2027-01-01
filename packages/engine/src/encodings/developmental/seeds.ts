@@ -4,6 +4,7 @@ import {
   ARMS,
   LIMB_DRIVE_RANGES,
   LIMB_RANGES,
+  PLAN_RANGES,
   SPINE_DRIVE_RANGES,
   SPINE_RANGES,
   type DevelopmentalData,
@@ -42,6 +43,7 @@ const SPINE: Omit<SpineGenes, 'drive'> = {
   bend: 0,
   range: 0.6,
   tail: 'none',
+  tailSections: 1,
   tailSize: 1,
   tailTwist: QUARTER,
 };
@@ -64,6 +66,7 @@ const LIMB: Omit<LimbGenes, 'drive' | 'lineage'> = {
   flex: 0,
   range: 0.8,
   tip: 'none',
+  tipSections: 1,
   tipSize: 1,
   tipTwist: 0,
   branches: 1,
@@ -88,7 +91,7 @@ const LIMB_DRIVE: LimbDrive = {
 /** Starting points, not templates: every number is shaken up, and evolution takes it from there. */
 const PLANS = {
   eel: (r) => ({
-    spine: { segments: int(r, 6, 8), radius: 0.07, taper: 0.5, length: 0.15, tail: 'fin', drive: { amplitude: 0.9 } },
+    spine: { segments: int(r, 6, 8), radius: 0.07, taper: 0.5, length: 0.15, tail: 'fin', tailSections: int(r, 1, 3), drive: { amplitude: 0.9 } },
     limbs:
       r() < 0.6
         ? [{ from: 0.2, to: 0.2, segments: 1, length: 0.14, tip: 'fin', droop: 0.1, sweep: -0.5, drive: { amplitude: 0.4 } }]
@@ -110,6 +113,7 @@ const PLANS = {
         droop: 0,
         swing: 0,
         tip: 'paddle',
+        tipSections: int(r, 1, 2),
         tipSize: 1.4,
         gradient: -0.5,
         drive: { sides: 0, amplitude: 1, along: 0.7 },
@@ -145,6 +149,7 @@ const PLANS = {
         knee: 0.15,
         swing: 0,
         tip: r() < 0.6 ? 'tentacle' : 'paddle',
+        tipSections: int(r, 1, 2),
         tipTwist: 0,
         drive: { sides: 0, along: 0, amplitude: 1, wave: 0.9 },
       },
@@ -163,6 +168,7 @@ const PLANS = {
         knee: 0.3,
         swing: 0,
         tip: r() < 0.5 ? 'paddle' : 'tentacle',
+        tipSections: int(r, 1, 3),
         drive: { sides: 0, along: 0, amplitude: 1.1, wave: 1 },
       },
     ],
@@ -181,6 +187,7 @@ const PLANS = {
         swing: r() * PI,
         flex: r() * PI,
         tip: pick(['none', 'tentacle', 'claw'] as const, r),
+        tipSections: int(r, 1, 2),
         drive: { sides: pick([0, PI, 1.2], r), along: 1.5, amplitude: 1 },
       },
     ],
@@ -237,7 +244,7 @@ export function createSeedDevelopmental(
   const recipe: Recipe = PLANS[plan](rng);
   const { drive: spineDrive, ...spine } = recipe.spine;
   const data: DevelopmentalData = {
-    plan: { symmetry: 'bilateral', arms: int(rng, ARMS.lo, 6), ...recipe.plan },
+    plan: { symmetry: 'bilateral', arms: int(rng, ARMS.lo, 6), size: 1, ...recipe.plan },
     spine: { ...SPINE, ...spine, drive: { ...SPINE_DRIVE, ...spineDrive } },
     limbs: recipe.limbs.map(({ drive, ...limb }, i) => ({
       ...LIMB,
@@ -250,6 +257,7 @@ export function createSeedDevelopmental(
   };
 
   const { touchPhase: _t, touchOffset: _o, pitchOffset: _p, rollOffset: _r, ...moves } = LIMB_DRIVE_RANGES;
+  shake(data.plan, PLAN_RANGES, rng, 1);
   shake(data.spine, SPINE_RANGES, rng, 1);
   shake(data.spine.drive, SPINE_DRIVE_RANGES, rng, 1);
   for (const limb of data.limbs) {

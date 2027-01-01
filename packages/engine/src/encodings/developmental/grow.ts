@@ -21,7 +21,7 @@ import {
 } from './genome.js';
 
 /** Most parts a body may grow. Each one costs simulation time. */
-export const MAX_PARTS = 28;
+export const MAX_PARTS = 24;
 
 const QUARTER = Math.PI / 2;
 const ROOT_POSITION: Vec3 = [0, 1.15, 0];
@@ -30,6 +30,8 @@ const MIN_RADIUS = 0.02;
 /** Shortest straight stretch of a capsule (the simulator allows no less). */
 const MIN_STRAIGHT = 0.1;
 const BLADE_THICKNESS = 0.04;
+/** Length of each section of a fin relative to the one before. */
+const SECTION_SHRINK = 0.85;
 /** How deep a limb is rooted in the body, as a share of the body's radius. */
 const ROOTED = 0.8;
 /** Overlap (m) between parts not joined to one another that is still harmless. */
@@ -97,7 +99,7 @@ function capsule(straight: number, radius: number): Vec3 {
   return [2 * radius, Math.max(MIN_STRAIGHT, straight) + 2 * radius, 2 * radius];
 }
 
-function growSpine(data: DevelopmentalData): { segments: SpineSegment[]; tail?: RigidPart } {
+function growSpine(data: DevelopmentalData): { segments: SpineSegment[]; tail: RigidPart[] } {
   const s = data.spine;
   const radial = data.plan.symmetry === 'radial';
   const count = radial ? Math.min(MAX_RADIAL_SPINE, s.segments) : s.segments;
@@ -172,26 +174,31 @@ function growSpine(data: DevelopmentalData): { segments: SpineSegment[]; tail?: 
   for (let i = middle + 1; i < count; i++) segments[i] = grow(i, segments[i - 1], true);
   for (let i = middle - 1; i >= 0; i--) segments[i] = grow(i, segments[i + 1], false);
 
-  if (s.tail === 'none') return { segments };
+  if (s.tail === 'none') return { segments, tail: [] };
   const last = segments[count - 1]!;
   const size = s.tailSize;
-  const straight = mulQuat(last.tilt, towardTail);
-  const hinge = farHinge(last.part, last.radius / 2);
-  const step = (count - 1 === middle ? 0.5 : 1) * s.drive.wave;
-  const tail: RigidPart = {
-    id: 'tail',
-    ...placed(hinge, mulQuat(straight, turn(1, s.tailTwist)), 'box', [0.2 * size, 0.22 * size, BLADE_THICKNESS], 0),
-    parentId: last.part.id,
-    joint: { ...joint(true, hinge)!, axis: rotateVec(turn(1, -s.tailTwist), bend(true)) },
-    neurons: [linked({ delay: step, amplitude: s.drive.amplitude, offset: s.drive.offset })],
-    anatomy: {
-      role: 'fin',
-      segment: count,
-      side: 0,
-      startRadius: last.part.anatomy!.endRadius,
-      endRadius: 0.1 * size,
-    },
-  };
+  const rotation = mulQuat(mulQuat(last.tilt, towardTail), turn(1, s.tailTwist));
+  const tail: RigidPart[] = [];
+  for (let i = 0; i < s.tailSections; i++) {
+    const before = tail[i - 1] ?? last.part;
+    const hinge = farHinge(before, i === 0 ? last.radius / 2 : 0);
+    const delay = (i === 0 && count - 1 === middle ? 0.5 : 1) * s.drive.wave;
+    const scale = size * SECTION_SHRINK ** i;
+    tail.push({
+      id: `tail${i}`,
+      ...placed(hinge, rotation, 'box', [0.2 * scale, 0.22 * scale, BLADE_THICKNESS], 0),
+      parentId: before.id,
+      joint: { ...joint(true, hinge)!, axis: rotateVec(turn(1, -s.tailTwist), bend(true)) },
+      neurons: [linked({ delay, amplitude: s.drive.amplitude, offset: s.drive.offset })],
+      anatomy: {
+        role: 'fin',
+        segment: count + i,
+        side: 0,
+        startRadius: before.anatomy!.endRadius,
+        endRadius: 0.1 * scale,
+      },
+    });
+  }
   return { segments, tail };
 }
 
@@ -204,14 +211,16 @@ function turnedAround(part: RigidPart): RigidPart {
 interface LimbDetail {
   segments: number;
   branches: number;
-  tip: boolean;
+  /** Sections of the tip, or 0 to leave it off. */
+  tip: number;
 }
 
 /** From full detail to a bare stump, in the order details are given up. */
 function limbDetails(limb: LimbGenes): LimbDetail[] {
   const out: LimbDetail[] = [];
-  for (let n = limb.segments; n >= 1; n--) out.push({ segments: n, branches: branchesAt(limb, n), tip: true });
-  if (limb.tip !== 'none') out.push({ segments: 1, branches: 1, tip: false });
+  const full = limb.tip === 'none' ? 0 : limb.tip === 'claw' ? 1 : limb.tipSections;
+  for (let n = limb.segments; n >= 1; n--) out.push({ segments: n, branches: branchesAt(limb, n), tip: full });
+  for (let tip = full - 1; tip >= 0; tip--) out.push({ segments: 1, branches: 1, tip });
   return out;
 }
 
@@ -220,10 +229,8 @@ function branchesAt(limb: LimbGenes, segments: number): number {
   return segments > 1 ? limb.branches : 1;
 }
 
-const TIP_PARTS: Record<LimbGenes['tip'], number> = { none: 0, fin: 1, paddle: 1, claw: 2, tentacle: 2 };
-
 function partsPerLimb(limb: LimbGenes, d: LimbDetail): number {
-  const tip = d.tip ? TIP_PARTS[limb.tip] : 0;
+  const tip = limb.tip === 'claw' ? 2 * d.tip : d.tip;
   return d.segments - 1 + d.branches * (1 + tip);
 }
 
@@ -246,26 +253,26 @@ function growLimb(limb: LimbGenes, index: number, detail: LimbDetail, scale: num
     dims: Vec3,
     sunk: number,
     radii: [number, number],
-    opts: { twist?: number; flip?: boolean; hinge?: number; aside?: number } = {},
+    /** `turned`: how far the part is already turned about its length, which its hinge is not. */
+    opts: { turned?: number; flip?: boolean; hinge?: number; aside?: number } = {},
   ): RigidPart => {
     const anchor: Vec3 = parent
       ? addVec3(
-          farHinge(parent, capsuleRadius(parent.dimensions) / 2),
+          farHinge(parent, parent.shape === 'capsule' ? capsuleRadius(parent.dimensions) / 2 : 0),
           rotateVec(parent.rotation, [opts.aside ?? 0, 0, 0]),
         )
       : [0, 0, 0];
-    const twist = opts.twist ?? 0;
     const swing = opts.hinge ?? (parent ? limb.flex : limb.swing);
     const sign = opts.flip ? -1 : 1;
     const axis: Vec3 = [sign * Math.cos(swing), 0, sign * Math.sin(swing)];
     const part: RigidPart = {
       id: `${parts.length}`,
-      ...placed(anchor, mulQuat(rotation, turn(1, twist)), shape, dims, sunk),
+      ...placed(anchor, rotation, shape, dims, sunk),
       parentId: parent?.id,
       joint: {
         type: 'hinge',
         limits: [-limb.range, limb.range],
-        axis: rotateVec(turn(1, -twist), axis),
+        axis: rotateVec(turn(1, -(opts.turned ?? 0)), axis),
         anchor,
       },
       neurons: [
@@ -319,11 +326,16 @@ function growLimb(limb: LimbGenes, index: number, detail: LimbDetail, scale: num
     const r = radiusAt(k);
     const size = limb.tipSize * Math.sqrt(scale);
     if (limb.tip === 'fin' || limb.tip === 'paddle') {
-      const dims: Vec3 =
-        limb.tip === 'fin'
-          ? [0.11 * size, 0.26 * size, BLADE_THICKNESS]
-          : [0.2 * size, 0.18 * size, BLADE_THICKNESS];
-      add(stem, 'fin', rotation, 'box', dims, 0, [r, dims[0] / 2], { twist: limb.tipTwist });
+      const [wide, long] = limb.tip === 'fin' ? [0.11, 0.26] : [0.2, 0.18];
+      let from = stem;
+      const q = mulQuat(rotation, turn(1, limb.tipTwist));
+      for (let i = 0; i < detail.tip; i++) {
+        const scale = size * SECTION_SHRINK ** i;
+        const dims: Vec3 = [wide * scale, long * scale, BLADE_THICKNESS];
+        from = add(from, 'fin', q, 'box', dims, 0, [i === 0 ? r : from.anatomy!.endRadius, dims[0] / 2], {
+          turned: limb.tipTwist,
+        });
+      }
     } else if (limb.tip === 'claw') {
       const thick = Math.max(MIN_RADIUS, r * 0.8);
       for (const way of [-1, 1]) {
@@ -338,7 +350,7 @@ function growLimb(limb: LimbGenes, index: number, detail: LimbDetail, scale: num
     } else if (limb.tip === 'tentacle') {
       let from = stem;
       let q = rotation;
-      for (let i = 0; i < 2; i++) {
+      for (let i = 0; i < detail.tip; i++) {
         if (i > 0) q = mulQuat(q, curl());
         const radii: [number, number] = [radiusAt(k + i), radiusAt(k + i + 1)];
         const thin = (radii[0] + radii[1]) / 2;
@@ -362,9 +374,9 @@ function growLimb(limb: LimbGenes, index: number, detail: LimbDetail, scale: num
     let q = mulQuat(mulQuat(rotation, fan(b)), bend);
     if (detail.segments > 1) {
       end = segment(end, detail.segments - 1, q, (b - middleBranch) * 2.1);
-      if (detail.tip && limb.tip !== 'none') q = mulQuat(q, curl());
+      if (detail.tip > 0) q = mulQuat(q, curl());
     }
-    if (detail.tip) growTip(end, q, detail.segments);
+    if (detail.tip > 0) growTip(end, q, detail.segments);
   }
   return parts;
 }
@@ -584,9 +596,25 @@ function collides(group: RigidPart[], body: RigidPart[]): boolean {
   );
 }
 
+/** The genome with its size gene worked into the lengths it scales. */
+function scaled(data: DevelopmentalData): DevelopmentalData {
+  const { size } = data.plan;
+  const { spine } = data;
+  return {
+    ...data,
+    spine: { ...spine, length: spine.length * size, radius: spine.radius * size, tailSize: spine.tailSize * size },
+    limbs: data.limbs.map((l) => ({
+      ...l,
+      length: l.length * size,
+      radius: l.radius * size,
+      tipSize: l.tipSize * size,
+    })),
+  };
+}
+
 /** Grow a genome into a body. The same genes always grow the same body. */
 export function growBody(genotype: Genotype): Phenotype {
-  const data = asDevelopmental(genotype);
+  const data = scaled(asDevelopmental(genotype));
   const { segments, tail } = growSpine(data);
   const middle = Math.floor((segments.length - 1) / 2);
   const parts: RigidPart[] = [];
@@ -594,7 +622,7 @@ export function growBody(genotype: Genotype): Phenotype {
   for (let i = middle - 1; i >= 0; i--) parts.push(segments[i]!.part);
   // A crown of limbs takes the place of a tail fin
   const crowned = data.plan.symmetry === 'bilateral' && data.limbs.some((l) => l.place === 'rear');
-  if (tail && !crowned) parts.push(tail);
+  if (!crowned) parts.push(...tail);
 
   const { sites, details } = fitToBudget(data, limbSites(data, segments), MAX_PARTS - parts.length);
   const rings = new Map<string, number>();

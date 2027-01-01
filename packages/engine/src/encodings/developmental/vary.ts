@@ -11,7 +11,9 @@ import {
   MAX_EVERY,
   MAX_LIMB_SEGMENTS,
   MAX_LIMB_TYPES,
+  MAX_SECTIONS,
   MAX_SPINE,
+  PLAN_RANGES,
   SENSE_GENES,
   SPINE_DRIVE_RANGES,
   SPINE_RANGES,
@@ -63,7 +65,10 @@ export function shiftMovement(data: DevelopmentalData, rng: () => number, draw: 
 }
 
 function shapeKnobs(data: DevelopmentalData): Knob[][] {
-  return [knobs(data.spine, SPINE_RANGES), ...data.limbs.map((l) => knobs(l, LIMB_RANGES))];
+  return [
+    [...knobs(data.plan, PLAN_RANGES), ...knobs(data.spine, SPINE_RANGES)],
+    ...data.limbs.map((l) => knobs(l, LIMB_RANGES)),
+  ];
 }
 
 const TIPS: TipKind[] = ['none', 'fin', 'paddle', 'claw', 'tentacle'];
@@ -95,6 +100,8 @@ const STRUCTURAL: Array<[weight: number, change: Structural]> = [
     },
   ],
   [3, withLimb((l, rng) => void (l.segments = stepWithin(l.segments, 1, MAX_LIMB_SEGMENTS, rng)))],
+  [1, (d, rng) => void (d.spine.tailSections = stepWithin(d.spine.tailSections, 1, MAX_SECTIONS, rng))],
+  [1.5, withLimb((l, rng) => void (l.tipSections = stepWithin(l.tipSections, 1, MAX_SECTIONS, rng)))],
   [2, withLimb((l, rng) => void (l.tip = another(TIPS, l.tip, rng)))],
   [1, withLimb((l, rng) => void (l.branches = stepWithin(l.branches, 1, MAX_BRANCHES, rng)))],
   [2, withLimb((l, rng) => void (l.every = stepWithin(l.every, 1, MAX_EVERY, rng)))],
@@ -144,7 +151,7 @@ export interface VaryOptions {
   pStructural: number;
 }
 
-export const VARY_DEFAULTS: VaryOptions = { pMovement: 0.3, pStructural: 0.3 };
+export const VARY_DEFAULTS: VaryOptions = { pMovement: 0.4, pStructural: 0.4 };
 
 /** Mutate shared genes: movement, proportions, or now and then the plan itself. */
 export function mutateDevelopmental(
