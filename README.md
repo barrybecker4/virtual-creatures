@@ -1,6 +1,6 @@
 # Evolving Virtual Creatures
 
-TypeScript system inspired by Karl Sims' *Evolving Virtual Creatures* (1994), with CPPN encoding, MAP-Elites, and **LLM-guided genotype mutation/crossover** as pluggable strategies alongside classic GA operators.
+TypeScript system inspired by Karl Sims' *Evolving Virtual Creatures* (1994), with bodies grown from developmental genes, practice before judging, a zoo of body kinds (MAP-Elites), and **LLM-guided genotype mutation/crossover** as pluggable strategies alongside classic GA operators.
 
 ## Packages
 
@@ -20,6 +20,7 @@ pnpm engine:run           # headless evolution CLI
 pnpm engine:run -- --task swim --learning-tries 8   # practice runs per new creature, 0 = off
 pnpm engine:run -- --task swim --encoding developmental  # developmental (default) | direct-graph | cppn
 pnpm engine:run -- --task walk --rhythm sensing     # separate | linked | sensing
+pnpm engine:run -- --algorithm generational          # one population | map-elites (default: zoo of body kinds)
 pnpm engine:run -- --encoding cppn --mutation random --generations 6
 pnpm eval                 # strategy comparison harness (Phase 8)
 pnpm eval -- --skip-llm --reps 2 --generations 6
@@ -49,6 +50,8 @@ The worker must be running (`pnpm dev:worker`, port **8791**) with `ANTHROPIC_AP
 **Grown bodies (`developmental` encoding):** a short list of genes grows into the body: a tapering spine, left/right or radial symmetry, and a few limb types that branch into fins, paddles, claws or tentacles. Limbs of one type share their genes, so one mutation changes them all, and mirrored parts are never stored. They always share one rhythm. AI-guided mutation and crossover need Direct graph bodies.
 
 **Skin:** creatures are drawn with one smooth skin over the simple shapes the physics uses. Grown bodies also inherit their colours, markings, glow and eyes, which never affect scores; rate creatures in interactive mode to breed for looks. The **Skin** button in the viewer switches to the physics shapes. CPPN bodies are always shown as blocks.
+
+**Zoo of body kinds (`map-elites` algorithm):** bodies are sorted by what they look like, not by how they score: how their limbs are arranged (none, 1 pair, 2 pairs, 3–4 pairs, 5+ pairs, or a ring) and their build (compact, long or slender). Each kind keeps its best creature and every kind gets its turn to breed, so one successful body plan cannot crowd out the rest. A would-be winner is tested again from a slightly different start, so that one lucky run cannot hold a place. The Run page shows up to 16 winners moving side by side; click one to open it, or press **Race** (walk and swim) to start the best 8 from one line. CPPN bodies have no limbs to sort by, so they go by number of blocks. This is the default. With `generational` ("One population") every creature competes with every other: top scores are usually somewhat higher, but one kind of body tends to take over.
 
 **Gallery / Elites playback:** favoriting stores the full genotype + task so `/gallery` and `/elites` can re-simulate and animate any saved creature. Re-run `pnpm db:migrate:local` after pulling (includes gallery `genotype_json` / `task_id` columns). Legacy gallery rows without a genotype must be re-favorited to play.
 
@@ -81,7 +84,7 @@ Everything variational is a pluggable strategy:
 
 The UI strategy dropdowns map 1:1 onto these. Check **Interactive** to pause after each generation, rate creatures 0–5 stars, and blend those ratings with auto fitness before breeding. Use the **Elite seed** slider to draw a fraction of gen-0 from the persisted elites pool (auto-filled with each run’s best). Physics runs client-side (or Node CLI) via `@dimforge/rapier3d-compat`; Cloudflare orchestrates persistence and LLM proxying only.
 
-**Direct-graph fast path:** generational GA keeps top elites **unchanged** (true elitism), injects only ~5% seed-bank immigrants, and schedules mutations from structure early (add / 2-segment / mirror limbs) toward joint+neuron tuning once fitness is decent — so articulated walkers are less likely to be amputated or overwritten.
+**Direct-graph mutation:** schedules mutations from structure early (add / 2-segment / mirror limbs) toward joint+neuron tuning once fitness is decent — so articulated walkers are less likely to be amputated or overwritten.
 
 ## Phase coverage
 
@@ -93,7 +96,7 @@ The UI strategy dropdowns map 1:1 onto these. Check **Interactive** to pause aft
 | 3 CPPN encoding | Done |
 | 4 Cloudflare persistence | Done (D1/R2/KV/DO) |
 | 5 LLM-guided operators | Done (proxy + fallback + scheduled) |
-| 6 MAP-Elites | Done (task behavior grids + archive heatmap) |
+| 6 MAP-Elites | Done (zoo of body kinds + table of best scores) |
 | 7 Human-in-the-loop | Done (rate each generation, blend with auto fitness, DO session) |
 | 8 Eval harness | Done (`pnpm eval` → JSON + SVG/HTML comparison) |
 | 9 Queues scale-out | Not started |

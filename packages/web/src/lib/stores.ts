@@ -51,7 +51,7 @@ export const setup = writable<RunSetup>({
   mutation: 'random',
   crossover: 'subtree',
   selection: 'tournament',
-  algorithm: 'generational',
+  algorithm: 'map-elites',
   populationSize: 24,
   generations: 8,
   learningTries: DEFAULT_LEARNING_TRIES,

@@ -30,15 +30,19 @@ async function main() {
     | 'random'
     | 'llm-guided'
     | 'scheduled';
-  const algorithm = (arg('algorithm', 'generational') ?? 'generational') as
+  // A zoo chooses parents by kind of body, so asking for a selection method means one population
+  const algorithm = arg('algorithm', process.argv.includes('--selection') ? 'generational' : 'map-elites') as
     | 'generational'
     | 'map-elites';
+  if (!['generational', 'map-elites'].includes(algorithm)) {
+    throw new Error(`--algorithm must be generational or map-elites, not ${algorithm}`);
+  }
   const selection = (arg('selection', 'tournament') ?? 'tournament') as
     | 'tournament'
     | 'novelty';
 
   console.log(
-    `Running evolution: task=${taskId} encoding=${encoding} pop=${population} gens=${generations} seed=${seed} mutation=${mutation} selection=${selection} learning-tries=${learningTries} rhythm=${rhythm}`,
+    `Running evolution: task=${taskId} encoding=${encoding} pop=${population} gens=${generations} seed=${seed} mutation=${mutation} algorithm=${algorithm} selection=${selection} learning-tries=${learningTries} rhythm=${rhythm}`,
   );
 
   const evaluator = workers > 1 ? createNodeEvaluator(workers) : inProcessEvaluator;
