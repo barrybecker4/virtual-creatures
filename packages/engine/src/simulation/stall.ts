@@ -1,4 +1,5 @@
 import type { NeuralController } from '../types.js';
+import { beatFrequency } from './rhythm.js';
 
 /** When to give up on a creature that is going nowhere. */
 export interface StallRule {
@@ -20,6 +21,10 @@ export function longestCycleSeconds(controller: NeuralController): number {
   let longest = 0;
   for (const { neurons } of controller.joints) {
     for (const n of neurons) {
+      if (n.kind === 'linked') {
+        longest = Math.max(longest, 1 / beatFrequency(controller.rhythm));
+        continue;
+      }
       if (n.kind !== 'oscillator') continue;
       longest = Math.max(longest, 1 / Math.min(1.6, Math.max(0.15, n.frequency ?? 0.7)));
     }

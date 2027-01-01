@@ -9,6 +9,7 @@ export function serializeGenotypeForLLM(genotype: Genotype): object {
   const data = asDirectGraph(genotype);
   return {
     rootId: data.rootId,
+    ...(data.rhythm ? { frequency: data.rhythm.frequency } : {}),
     nodes: Object.values(data.nodes).map((n) => ({
       id: n.id,
       shape: n.shape,
@@ -79,6 +80,24 @@ function taskHints(
   return [];
 }
 
+function isLinked(genotype: Genotype): boolean {
+  return genotype.encoding === 'direct-graph' && !!asDirectGraph(genotype).rhythm;
+}
+
+/** How this body keeps time, and so which neuron values an edit may use. */
+function rhythmHints(genotype: Genotype): string[] {
+  const rhythm = genotype.encoding === 'direct-graph' ? asDirectGraph(genotype).rhythm : undefined;
+  if (!rhythm) return [];
+  return [
+    `Rhythm: the whole body shares one beat (top-level frequency, 0.2-1.6 per second). Give every joint one neuron of kind "linked": it trails the joint it hangs from by "delay" radians, so repeating a delay down a chain makes a travelling wave, and left/right limbs pi apart alternate. ratio (1 or 2) is beats per body beat, amplitude 0.05-2, dutyCycle 0.15-1, offset -1 to 1 is the resting position.`,
+    ...(rhythm.sensing
+      ? [
+          `Senses (0 = ignored): touchPhase (-8 to 8) lets ground contact speed or slow the joint's rhythm; touchOffset (-1 to 1) shifts its resting position on contact; pitchOffset and rollOffset (-3 to 3) shift it as the body tips.`,
+        ]
+      : []),
+  ];
+}
+
 export function buildMutationPrompt(genotype: Genotype, ctx: EvolutionContext): string {
   const history = ctx.populationHistory;
   const ownTrail: number[] = [];
@@ -123,7 +142,8 @@ export function buildMutationPrompt(genotype: Genotype, ctx: EvolutionContext): 
     `Population best this generation: ${bestRecent.toFixed(3)}`,
     ...hints,
     `Geometry: each limb grows out from its attach point along the attach direction. Its local Y is its length (its own children attach distally at negative Y) and joint.axis is in the limb's own frame: X or Z bends the limb, Y only twists it. Fin dimensions are [chord, length, thickness].`,
-    `Propose ONE edit: structural change and/or neuron tuning (frequency, phase, amplitude, dutyCycle). At most ${nodeCap} nodes.`,
+    ...rhythmHints(genotype),
+    `Propose ONE edit: structural change and/or neuron tuning (${isLinked(genotype) ? 'frequency, delay, amplitude, offset, dutyCycle' : 'frequency, phase, amplitude, dutyCycle'}). At most ${nodeCap} nodes.`,
     `Creature fitness trajectory: ${trailLabel}`,
     `High-fitness peers (ids + fitness): ${peers.map((p) => `${p.genotypeId.slice(0, 8)}=${p.scalarFitness.toFixed(3)}`).join(', ') || 'n/a'}`,
     `Current genotype JSON:`,
@@ -143,6 +163,7 @@ export function buildCrossoverPrompt(a: Genotype, b: Genotype, ctx: EvolutionCon
     `Task: ${ctx.taskDescription}`,
     `Generation: ${ctx.generation}`,
     `Combine parents into one sensible body plan (semantic crossover). Explore morphology diversity when useful. At most ${nodeCap} nodes.`,
+    ...rhythmHints(a),
     `Parent A:`,
     JSON.stringify(serializeGenotypeForLLM(a)),
     `Parent B:`,

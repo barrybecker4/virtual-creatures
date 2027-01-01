@@ -19,7 +19,7 @@ export function applyLLMEdit(
   }
 
   const base = cloneDirectGraphData(asDirectGraph(parent));
-  const data = DirectGraphEditor.rebuildFromLLM(base, edit.nodes, edit.rootId, ctx.taskId);
+  const data = DirectGraphEditor.rebuildFromLLM(base, edit.nodes, edit.rootId, ctx.taskId, edit.frequency);
 
   return {
     id: uuid(ctx.rng),

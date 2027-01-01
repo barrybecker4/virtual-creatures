@@ -13,7 +13,11 @@ export interface Genotype {
 }
 
 export interface NeuronSpec {
-  kind: 'oscillator' | 'sensor' | 'motor';
+  /**
+   * 'oscillator' runs on its own clock, scaled by 'motor'; 'linked' follows the body's shared
+   * rhythm (`DirectGraphData.rhythm`). 'sensor' is legacy: it only reads the part's height.
+   */
+  kind: 'oscillator' | 'sensor' | 'motor' | 'linked';
   frequency?: number;
   phase?: number;
   amplitude?: number;
@@ -21,7 +25,33 @@ export interface NeuronSpec {
   /** Fraction of the cycle the oscillator drives (0.15–1). Default 1 = continuous. */
   dutyCycle?: number;
   sensorAxis?: 'x' | 'y' | 'z';
+
+  // 'linked' only
+  /** Radians this joint moves after the joint it hangs from (or after the body's own beat). */
+  delay?: number;
+  /** Beats per body beat: 1 or 2. */
+  ratio?: 1 | 2;
+  /** Resting position within the joint's travel (-1 to 1). */
+  offset?: number;
+  /** Ground contact beyond this joint speeds or slows its rhythm (rad/s). 0 = ignores touch. */
+  touchPhase?: number;
+  /** Shift of the resting position while touching the ground. */
+  touchOffset?: number;
+  /** Shift of the resting position as the body tips along its X (pitch) or Z (roll) axis. */
+  pitchOffset?: number;
+  rollOffset?: number;
 }
+
+/** One beat shared by the whole body, which 'linked' joints follow with their own delays. */
+export interface BodyRhythm {
+  /** Beats per second. */
+  frequency: number;
+  /** Whether joints also carry touch and tilt gains for evolution to tune. */
+  sensing?: boolean;
+}
+
+/** How new creatures time their joints. */
+export type RhythmKind = 'separate' | 'linked' | 'sensing';
 
 export interface BodyNode {
   id: string;
@@ -49,6 +79,8 @@ export interface BodyEdge {
 export interface DirectGraphData {
   rootId: string;
   nodes: Record<string, BodyNode>;
+  /** Absent on creatures whose joints each keep their own clock. */
+  rhythm?: BodyRhythm;
 }
 
 export interface CppnData {
@@ -104,6 +136,7 @@ export interface NeuralController {
     partId: string;
     neurons: NeuronSpec[];
   }>;
+  rhythm?: BodyRhythm;
 }
 
 export interface Phenotype {
@@ -138,6 +171,8 @@ export interface EvolutionContext {
   taskDescription: string;
   /** Task id for immigrant seeding (walk / swim / …). */
   taskId?: string;
+  /** Rhythm given to immigrants (default 'separate'). */
+  rhythm?: RhythmKind;
   rng: () => number;
 }
 

@@ -1,4 +1,5 @@
 import { asDirectGraph } from '../encodings/directGraph.js';
+import { linkedDrive, shiftEverything, shiftWholeBody } from '../encodings/rhythmGenes.js';
 import type { FitnessResult, Genotype, NeuronSpec, ScoredGenotype } from '../types.js';
 import { clamp, createRng } from '../util/rng.js';
 
@@ -48,6 +49,7 @@ const TUNABLE: Record<NeuronSpec['kind'], Partial<Record<Param, number>>> = {
   oscillator: { frequency: 0.7, phase: 0, amplitude: 0.6, dutyCycle: 1 },
   motor: { weight: 1 },
   sensor: { weight: 0.15 },
+  linked: {}, // moved by rhythmGenes, which knows the whole body
 };
 
 function gaussian(rng: () => number): number {
@@ -81,6 +83,13 @@ export function canLearn(genotype: Genotype): boolean {
 
 function varied(genotype: Genotype, size: number, rng: () => number, o: LearnOptions): Genotype {
   const next = structuredClone(genotype);
+  const data = asDirectGraph(next);
+  if (data.rhythm && Object.values(data.nodes).some(linkedDrive)) {
+    const draw = () => gaussian(rng) * size;
+    if (rng() < o.pGlobal) shiftWholeBody(data, rng, () => draw() * 1.5);
+    else shiftEverything(data, draw);
+    return next;
+  }
   const limbs = limbNeurons(next);
   if (rng() < o.pGlobal) {
     // One value shifts across the whole body, which keeps the limbs coordinated

@@ -3,6 +3,7 @@ import {
   DirectGraphEditor,
   listNodeIds,
 } from '../encodings/directGraph.js';
+import { mutateRhythm, newDrive } from '../encodings/rhythmGenes.js';
 import { asCppn, nextInnovation } from '../encodings/cppn.js';
 import type {
   EvolutionContext,
@@ -202,7 +203,11 @@ function mutateDirectGraph(genotype: Genotype, ctx: EvolutionContext): Genotype 
     const node = data.nodes[id]!;
     if (node.joint.type !== 'hinge') {
       node.joint.type = 'hinge';
-      if (!node.neurons.some((n) => n.kind === 'oscillator')) {
+      if (data.rhythm) {
+        if (!node.neurons.some((n) => n.kind === 'linked')) {
+          node.neurons = [newDrive(data, ctx.rng() * Math.PI * 2, undefined)];
+        }
+      } else if (!node.neurons.some((n) => n.kind === 'oscillator')) {
         node.neurons.push(...limbNeurons(ctx.rng, walkBias, ctx.rng() * Math.PI * 2));
       }
     }
@@ -222,6 +227,8 @@ function mutateDirectGraph(genotype: Genotype, ctx: EvolutionContext): Genotype 
             ctx.rng,
           );
     }
+  } else if (op === MUTATION_OPS.neuron && data.rhythm) {
+    mutateRhythm(data, ctx.rng, s);
   } else if (op === MUTATION_OPS.neuron) {
     const id = pick(neuronIds, ctx.rng);
     const node = data.nodes[id]!;
@@ -266,6 +273,7 @@ function mutateDirectGraph(genotype: Genotype, ctx: EvolutionContext): Genotype 
         op = MUTATION_OPS.addLimb;
       } else if (neuronIds.length > 0) {
         op = MUTATION_OPS.neuron;
+        if (data.rhythm) mutateRhythm(data, ctx.rng, s);
         const id = pick(neuronIds, ctx.rng);
         const node = data.nodes[id]!;
         for (const n of node.neurons) {

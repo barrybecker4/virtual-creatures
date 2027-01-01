@@ -1,4 +1,5 @@
-import type { Genotype } from '../../types.js';
+import type { Genotype, RhythmKind } from '../../types.js';
+import { withRhythm } from '../rhythmGenes.js';
 import type { TaskSeedBank } from './morphologySeed.js';
 import { swimSeedBank } from './swimSeeds.js';
 import { walkSeedBank } from './walkSeeds.js';
@@ -13,15 +14,20 @@ export function createSeedDirectGraph(
   rng: () => number,
   generation = 0,
   variant: 'walker' | 'swimmer' = 'walker',
+  rhythm: RhythmKind = 'separate',
 ): Genotype {
-  return variant === 'swimmer'
-    ? swimSeedBank.create(rng, generation)
-    : walkSeedBank.create(rng, generation);
+  const bank = variant === 'swimmer' ? swimSeedBank : walkSeedBank;
+  return withRhythm(bank.create(rng, generation), rhythm, rng);
 }
 
 /** Fresh immigrant from the task seed bank (for generational injection). */
-export function createImmigrantSeed(rng: () => number, taskId: string, generation: number): Genotype {
-  const g = seedBankForTask(taskId).create(rng, generation);
+export function createImmigrantSeed(
+  rng: () => number,
+  taskId: string,
+  generation: number,
+  rhythm: RhythmKind = 'separate',
+): Genotype {
+  const g = withRhythm(seedBankForTask(taskId).create(rng, generation), rhythm, rng);
   return {
     ...g,
     metadata: { ...g.metadata, immigrant: true },

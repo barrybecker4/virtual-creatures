@@ -24,12 +24,19 @@ export const LLMBodyNodeSchema = z.object({
   neurons: z
     .array(
       z.object({
-        kind: z.enum(['oscillator', 'sensor', 'motor']),
+        kind: z.enum(['oscillator', 'sensor', 'motor', 'linked']),
         frequency: z.number().optional(),
         phase: z.number().optional(),
         amplitude: z.number().optional(),
         weight: z.number().optional(),
         dutyCycle: z.number().min(0.15).max(1).optional(),
+        delay: z.number().optional(),
+        ratio: z.union([z.literal(1), z.literal(2)]).optional(),
+        offset: z.number().min(-1).max(1).optional(),
+        touchPhase: z.number().min(-8).max(8).optional(),
+        touchOffset: z.number().min(-1).max(1).optional(),
+        pitchOffset: z.number().min(-3).max(3).optional(),
+        rollOffset: z.number().min(-3).max(3).optional(),
       }),
     )
     .optional(),
@@ -38,6 +45,8 @@ export const LLMBodyNodeSchema = z.object({
 export const LLMGenotypeSchema = z.object({
   nodes: z.array(LLMBodyNodeSchema).min(1).max(28),
   rootId: z.string(),
+  /** Beats per second of the shared rhythm, for bodies that have one. */
+  frequency: z.number().min(0.2).max(1.6).optional(),
   reasoning: z.string(),
 });
 

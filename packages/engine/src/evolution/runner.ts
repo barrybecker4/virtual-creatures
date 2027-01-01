@@ -16,6 +16,7 @@ import type {
   FitnessResult,
   Genotype,
   MutationStrategy,
+  RhythmKind,
   ScoredGenotype,
   SelectionStrategy,
 } from '../types.js';
@@ -102,6 +103,12 @@ export interface RunConfig {
    * Has no effect on CPPN bodies.
    */
   learningTries?: number;
+  /**
+   * How new creatures time their joints (default 'separate'): each joint on its own clock, one
+   * shared beat with evolved delays, or the shared beat plus touch and tilt. Has no effect on
+   * CPPN bodies.
+   */
+  rhythm?: RhythmKind;
   /** Fraction of gen-0 drawn from `seedElites` (0–1). Default 0. */
   eliteFraction?: number;
   /** Prior elites to mix into the starting population. */
@@ -246,7 +253,7 @@ export function seedPopulation(
   n: number,
   rng: () => number,
   taskId = 'walk',
-  opts?: { eliteFraction?: number; seedElites?: Genotype[] },
+  opts?: { eliteFraction?: number; seedElites?: Genotype[]; rhythm?: RhythmKind },
 ): Genotype[] {
   const variant = taskId === 'swim' ? 'swimmer' : 'walker';
   const fraction = Math.max(0, Math.min(1, opts?.eliteFraction ?? 0));
@@ -260,7 +267,7 @@ export function seedPopulation(
   }
   while (out.length < n) {
     out.push(
-      encoding === 'cppn' ? createSeedCppn(rng, 0) : createSeedDirectGraph(rng, 0, variant),
+      encoding === 'cppn' ? createSeedCppn(rng, 0) : createSeedDirectGraph(rng, 0, variant, opts?.rhythm),
     );
   }
   return out;
@@ -302,6 +309,7 @@ export async function runEvolution(config: RunConfig): Promise<{
     : seedPopulation(config.encoding, config.populationSize, rng, config.taskId, {
         eliteFraction: config.eliteFraction,
         seedElites: config.seedElites,
+        rhythm: config.rhythm,
       });
   const history: FitnessResult[][] = resume?.populationHistory
     ? resume.populationHistory.map((gen) => gen.map(stripReplay))
@@ -334,6 +342,7 @@ export async function runEvolution(config: RunConfig): Promise<{
       populationHistory: history,
       taskDescription: task.description,
       taskId: config.taskId,
+      rhythm: config.rhythm,
       rng,
     };
     genotypes = await ops.algorithm.runGeneration(population, ops, ctx);
@@ -414,6 +423,7 @@ export async function runEvolution(config: RunConfig): Promise<{
       populationHistory: history,
       taskDescription: task.description,
       taskId: config.taskId,
+      rhythm: config.rhythm,
       rng,
     };
     genotypes = await ops.algorithm.runGeneration(population, ops, ctx);

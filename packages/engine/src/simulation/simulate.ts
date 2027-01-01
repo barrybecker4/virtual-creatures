@@ -14,6 +14,7 @@ import {
 import { motorGainsByPart, type MotorGains } from './motorGains.js';
 import { longestCycleSeconds, StallDetector } from './stall.js';
 import { standOnGround } from './spawn.js';
+import { LinkedRhythm, type Senses } from './rhythm.js';
 import type { FitnessResult, Genotype, Phenotype, SimulationFrame, SimulationState } from '../types.js';
 import {
   climbTask,
@@ -58,6 +59,7 @@ interface BodyHandle {
   shape: 'box' | 'capsule';
   dimensions: [number, number, number];
   body: RAPIER.RigidBody;
+  collider: RAPIER.Collider;
   /** Rest orientation of the part, carried by its collider (see simulate). */
   partRotation: Quat;
   joint?: RAPIER.ImpulseJoint;
@@ -147,6 +149,9 @@ function ensureHingeRange(limits: [number, number], minSpan = 1.0): [number, num
 
 const IDENTITY_ROTATION: Quat = [0, 0, 0, 1];
 
+/** Gap (m) still counted as touching: resting parts hover about this far off the ground. */
+const CONTACT_GAP = 0.005;
+
 const JOINT_ERROR_EXPLODE = 0.35;
 const SPAN_MULT_EXPLODE = 2.2;
 const SPAN_EXTRA_EXPLODE = 0.5;
@@ -222,6 +227,21 @@ function nearGround(h: BodyHandle, groundEps = 0.14): boolean {
   return h.body.translation().y - approxRadius(h) < groundEps;
 }
 
+/** Whether the part rests on the ground, a stair or anything else that cannot move. */
+function touchingGround(world: RAPIER.World, h: BodyHandle): boolean {
+  let touching = false;
+  world.contactPairsWith(h.collider, (other) => {
+    if (touching || !other.parent()?.isFixed()) return;
+    world.contactPair(h.collider, other, (manifold) => {
+      for (let i = 0; i < manifold.numContacts(); i++) {
+        // Rapier also lists points that are merely close
+        if (manifold.contactDist(i) < CONTACT_GAP) touching = true;
+      }
+    });
+  });
+  return touching;
+}
+
 /** Fixed cuboid staircase + summit platform for the climb task. */
 export function setupClimbWorld(world: RAPIER.World): void {
   const halfW = CLIMB_STEP_WIDTH * 0.5;
@@ -258,6 +278,13 @@ function rootUpright(root: BodyHandle): number {
   const r = root.body.rotation();
   const up = rotateVec([r.x, r.y, r.z, r.w], [0, 1, 0]);
   return Math.max(0, Math.min(1, up[1]));
+}
+
+/** Sines of the root's lean along its own X (pitch) and Z (roll); both 0 when upright. */
+function rootLean(root: BodyHandle): { pitch: number; roll: number } {
+  const r = root.body.rotation();
+  const up = worldToLocal([r.x, r.y, r.z, r.w], [0, 1, 0]);
+  return { pitch: up[0], roll: up[2] };
 }
 
 /** Relative angular speed across a hinge — proxy for articulation (no angle() in rapier-compat). */
@@ -324,13 +351,14 @@ export async function simulate(opts: SimulateOptions): Promise<FitnessResult> {
     col.setFriction(water ? 0.15 : 0.9).setRestitution(0);
     const [rx, ry, rz, rw] = part.rotation;
     col.setRotation({ x: rx, y: ry, z: rz, w: rw });
-    world.createCollider(col, body);
+    const collider = world.createCollider(col, body);
 
     const handle: BodyHandle = {
       partId: part.id,
       shape: part.shape,
       dimensions: [...part.dimensions] as [number, number, number],
       body,
+      collider,
       partRotation: part.rotation,
       jointLimits: part.joint?.limits ?? [-0.7, 0.7],
       neurons: part.neurons,
@@ -456,19 +484,25 @@ export async function simulate(opts: SimulateOptions): Promise<FitnessResult> {
       ? new StallDetector(opts.task.stall, longestCycleSeconds(opts.phenotype.controller), dt)
       : undefined;
 
+  const rhythm = new LinkedRhythm(parts, opts.phenotype.controller.rhythm);
+  const touching: Senses['touching'] = (partId) => touchingGround(world, byPartId.get(partId)!);
+
   for (let step = 0; step < maxSteps; step++) {
     const t = step * dt;
+
+    rhythm.sense({ touching, ...rootLean(rootHandle) }, t, dt);
 
     for (const h of handles) {
       if (!h.joint) continue;
       const pos = h.body.translation();
-      const cmd = motorCommand(h.neurons, t, pos.y);
+      const { command: cmd, velocity: cmdVel } = rhythm.has(h.partId)
+        ? rhythm.drive(h.partId, t)
+        : { command: motorCommand(h.neurons, t, pos.y), velocity: motorVelocity(h.neurons, t) };
       const [lo, hi] = h.jointLimits;
       const mid = (lo + hi) * 0.5;
       const half = (hi - lo) * 0.5;
       const target = mid + cmd * half;
       // Map command derivative onto hinge angle velocity (rad/s)
-      const cmdVel = motorVelocity(h.neurons, t);
       const targetVel = cmdVel * half;
       driveHinge(h.joint, target, targetVel, motorGains.get(h.partId)!);
     }

@@ -115,7 +115,10 @@ export function decodeDirectGraph(genotype: Genotype): Phenotype {
 
   return {
     bodyPlan,
-    controller: { joints: controllerJoints },
+    controller: {
+      joints: controllerJoints,
+      ...(data.rhythm ? { rhythm: { ...data.rhythm } } : {}),
+    },
   };
 }
 

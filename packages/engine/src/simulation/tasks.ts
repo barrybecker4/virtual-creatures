@@ -1,3 +1,4 @@
+import { driving } from './rhythm.js';
 import type { StallRule } from './stall.js';
 import type { Phenotype, SimulationFrame, SimulationState } from '../types.js';
 
@@ -429,10 +430,7 @@ export function motorCommand(
       const phase = n.phase ?? 0;
       const s = Math.sin(2 * Math.PI * freq * t + phase);
       const duty = Math.min(1, Math.max(0.15, n.dutyCycle ?? 1));
-      // Gate when sine is above threshold implied by duty (duty=1 → always on)
-      const thresh = 1 - 2 * duty;
-      const gated = duty >= 0.999 || s > thresh ? s : 0;
-      osc += amp * gated;
+      osc += amp * (driving(s, duty) ? s : 0);
     } else if (n.kind === 'sensor') {
       osc += (n.weight ?? 0.15) * Math.tanh(sensorY);
     } else if (n.kind === 'motor') {
@@ -456,8 +454,7 @@ export function motorVelocity(
       const phase = n.phase ?? 0;
       const s = Math.sin(2 * Math.PI * freq * t + phase);
       const duty = Math.min(1, Math.max(0.15, n.dutyCycle ?? 1));
-      const thresh = 1 - 2 * duty;
-      if (duty < 0.999 && s <= thresh) continue;
+      if (!driving(s, duty)) continue;
       vel += amp * 2 * Math.PI * freq * Math.cos(2 * Math.PI * freq * t + phase);
     } else if (n.kind === 'motor') {
       motorW = n.weight ?? 1;

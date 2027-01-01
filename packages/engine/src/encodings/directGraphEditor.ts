@@ -12,6 +12,7 @@ import {
 import type { BodyEdge, BodyNode, DirectGraphData, NeuronSpec } from '../types.js';
 import { pick, uuid } from '../util/rng.js';
 import { cloneDirectGraphData, collectSubtreeIds, listNodeIds } from './directGraphOps.js';
+import { linkedDrive, linkRhythm, newDrive } from './rhythmGenes.js';
 
 export { cloneDirectGraphData, collectSubtreeIds, listNodeIds } from './directGraphOps.js';
 export { defaultEdgeTransform } from '../kinematics/bodyKinematics.js';
@@ -137,6 +138,29 @@ export class DirectGraphEditor {
     return this.nodeCount() - subtree.size >= 2;
   }
 
+  /**
+   * Neurons for a new joint. On a body with a linked rhythm it moves like its neighbour `like`
+   * at the given `delay`; otherwise it gets its own oscillator starting at `phase`.
+   */
+  private drive(walkBias: boolean, phase: number, delay: () => number, like?: BodyNode): NeuronSpec[] {
+    if (!this.data.rhythm) return limbNeurons(this.ctx.rng, walkBias, phase);
+    return [newDrive(this.data, delay(), like && linkedDrive(like))];
+  }
+
+  /** In step with the body or opposite to it, roughly: where a new limb starts out. */
+  private limbDelay(): number {
+    return (this.ctx.rng() < 0.5 ? 0 : Math.PI) + (this.ctx.rng() - 0.5) * 0.6;
+  }
+
+  /** Delay that carries on the wave already running down the limb that ends in `tip`. */
+  private chainDelay(tip: BodyNode): number {
+    const parent = this.findParentEdge(tip.id)?.parentId;
+    const own = linkedDrive(tip)?.delay;
+    return parent !== undefined && parent !== this.data.rootId && own !== undefined
+      ? own
+      : 0.3 + this.ctx.rng() * 0.7;
+  }
+
   private walkBias(): boolean {
     return this.ctx.taskId !== 'swim';
   }
@@ -176,7 +200,7 @@ export class DirectGraphEditor {
             ),
       },
       children: [],
-      neurons: limbNeurons(this.ctx.rng, walkBias, this.ctx.rng() * Math.PI * 2),
+      neurons: this.drive(walkBias, this.ctx.rng() * Math.PI * 2, () => this.limbDelay(), parent),
     };
     this.data.nodes[childId] = child;
     parent.children.push({
@@ -216,7 +240,7 @@ export class DirectGraphEditor {
       ] as [number, number, number],
       joint: { type: 'hinge', limits: [-1.1, 0.5], axis },
       children: [],
-      neurons: limbNeurons(this.ctx.rng, walkBias, phase + 0.35),
+      neurons: this.drive(walkBias, phase + 0.35, () => this.chainDelay(tip), tip),
     };
     this.data.nodes[segId] = seg;
     tip.children.push({
@@ -257,7 +281,12 @@ export class DirectGraphEditor {
           axis: walkBias ? ([1, 0, 0] as [number, number, number]) : walkSwingAxis(this.ctx.rng),
         },
         children: [],
-        neurons: limbNeurons(this.ctx.rng, walkBias, basePhase + i * 0.55),
+        neurons: this.drive(
+          walkBias,
+          basePhase + i * 0.55,
+          () => (parent.id === this.data.rootId ? this.limbDelay() : this.chainDelay(parent)),
+          parent,
+        ),
       };
       this.data.nodes[id] = seg;
       const alongBody = walkBias && startId !== this.data.rootId ? true : this.ctx.rng() < 0.5;
@@ -308,7 +337,7 @@ export class DirectGraphEditor {
       ] as [number, number, number],
       joint: { type: 'hinge', limits: [-1.0, 1.0], axis },
       children: [],
-      neurons: limbNeurons(this.ctx.rng, walkBias, phase),
+      neurons: this.drive(walkBias, phase, () => this.limbDelay(), parent),
     };
     const shin: BodyNode = {
       id: shinId,
@@ -320,7 +349,7 @@ export class DirectGraphEditor {
       ] as [number, number, number],
       joint: { type: 'hinge', limits: [-1.1, 0.4], axis },
       children: [],
-      neurons: limbNeurons(this.ctx.rng, walkBias, phase + Math.PI * 0.35),
+      neurons: this.drive(walkBias, phase + Math.PI * 0.35, () => Math.PI * 0.35, parent),
     };
     this.data.nodes[thighId] = thigh;
     this.data.nodes[shinId] = shin;
@@ -360,7 +389,8 @@ export class DirectGraphEditor {
   }
 
   /**
-   * Mirror a limb subtree across the sagittal plane with antiphase oscillators.
+   * Mirror a limb subtree across the sagittal plane with antiphase oscillators. With a linked
+   * rhythm the copy moves opposite to the original or, less often, together with it.
    * Limbs that already have a counterpart are skipped; returns false if none is left.
    */
   mirrorLimb(): boolean {
@@ -380,6 +410,7 @@ export class DirectGraphEditor {
 
     const idMap = new Map<string, string>();
     for (const oldId of subtree) idMap.set(oldId, uuid(this.ctx.rng));
+    const sideOffset = this.data.rhythm && this.ctx.rng() < 0.3 ? 0 : Math.PI;
 
     for (const oldId of subtree) {
       const src = this.data.nodes[oldId]!;
@@ -387,6 +418,10 @@ export class DirectGraphEditor {
       const neurons = src.neurons.map((n) => {
         const copy = { ...n };
         if (copy.phase !== undefined) copy.phase = (copy.phase + Math.PI) % (Math.PI * 2);
+        // Joints further out trail this one, so shifting it alone moves the whole limb in time
+        if (copy.kind === 'linked' && oldId === sourceId) {
+          copy.delay = ((copy.delay ?? 0) + sideOffset) % (Math.PI * 2);
+        }
         return copy;
       });
       this.data.nodes[newId] = {
@@ -445,6 +480,13 @@ export class DirectGraphEditor {
     attachPointId: string,
     donorRootId: string,
   ): boolean {
+    // A limb can only join a shared beat if both creatures keep time the same way
+    if (this.data.rhythm || donor.rhythm) {
+      const sensing = !!(this.data.rhythm?.sensing || donor.rhythm?.sensing);
+      donor = cloneDirectGraphData(donor);
+      linkRhythm(donor, sensing);
+      linkRhythm(this.data, sensing);
+    }
     const donorSubtree = collectSubtreeIds(donor, donorRootId);
     const idMap = new Map<string, string>();
     for (const oldId of donorSubtree) idMap.set(oldId, uuid(this.ctx.rng));
@@ -511,6 +553,7 @@ export class DirectGraphEditor {
     parsedNodes: LLMBodyNode[],
     rootId: string,
     taskId?: string,
+    beat?: number,
   ): DirectGraphData {
     const edgeMap = buildEdgeTransformMap(base.nodes);
     const nodes: Record<string, BodyNode> = {};
@@ -528,14 +571,7 @@ export class DirectGraphEditor {
         },
         children: [],
         neurons:
-          n.neurons?.map((x) => ({
-            kind: x.kind,
-            frequency: x.frequency,
-            phase: x.phase,
-            amplitude: x.amplitude,
-            weight: x.weight,
-            dutyCycle: 'dutyCycle' in x ? (x as { dutyCycle?: number }).dutyCycle : undefined,
-          })) ??
+          n.neurons?.map((x) => ({ ...x })) ??
           existing?.neurons ?? [
             { kind: 'oscillator', frequency: 1, phase: 0, amplitude: 0.5, dutyCycle: 0.55 },
             { kind: 'motor', weight: 0.7 },
@@ -574,6 +610,12 @@ export class DirectGraphEditor {
       throw new Error(`LLM edit has ${nodeCount} nodes; ${taskId ?? 'task'} cap is ${cap}`);
     }
 
-    return { rootId, nodes };
+    const data: DirectGraphData = { rootId, nodes };
+    if (base.rhythm) {
+      data.rhythm = { ...base.rhythm, frequency: beat ?? base.rhythm.frequency };
+      // Joints the model gave their own oscillator join the shared beat
+      linkRhythm(data, false);
+    }
+    return data;
   }
 }

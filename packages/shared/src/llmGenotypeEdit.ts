@@ -4,6 +4,16 @@ function clamp(n: number, lo: number, hi: number): number {
   return Math.max(lo, Math.min(hi, n));
 }
 
+/** Largest size (either sign) of each value of a joint on the shared rhythm. */
+const LINKED_LIMITS = {
+  delay: 2 * Math.PI,
+  offset: 1,
+  touchPhase: 8,
+  touchOffset: 1,
+  pitchOffset: 3,
+  rollOffset: 3,
+};
+
 function coerceNodesArray(nodes: unknown): unknown[] | undefined {
   if (Array.isArray(nodes)) return nodes;
   if (nodes && typeof nodes === 'object') {
@@ -23,6 +33,7 @@ export function normalizeGenotypeEdit(raw: unknown): unknown {
       const n = nested as Record<string, unknown>;
       if (edit.nodes == null && n.nodes != null) edit.nodes = n.nodes;
       if (edit.rootId == null && n.rootId != null) edit.rootId = n.rootId;
+      if (edit.frequency == null && n.frequency != null) edit.frequency = n.frequency;
     }
   }
 
@@ -31,6 +42,7 @@ export function normalizeGenotypeEdit(raw: unknown): unknown {
 
   return {
     ...edit,
+    frequency: edit.frequency == null ? undefined : clamp(Number(edit.frequency), 0.2, 1.6),
     rootId: String(edit.rootId ?? ''),
     reasoning: String(edit.reasoning ?? ''),
     nodes: nodes.map((node) => {
@@ -92,7 +104,7 @@ export function normalizeGenotypeEdit(raw: unknown): unknown {
             if (!spec || typeof spec !== 'object') return spec;
             const s = spec as Record<string, unknown>;
             const kind =
-              s.kind === 'oscillator' || s.kind === 'sensor' || s.kind === 'motor'
+              s.kind === 'oscillator' || s.kind === 'sensor' || s.kind === 'motor' || s.kind === 'linked'
                 ? s.kind
                 : 'motor';
             const out: Record<string, unknown> = { kind };
@@ -103,6 +115,10 @@ export function normalizeGenotypeEdit(raw: unknown): unknown {
             if (s.dutyCycle != null) {
               out.dutyCycle = clamp(Number(s.dutyCycle), 0.15, 1);
             }
+            for (const [key, limit] of Object.entries(LINKED_LIMITS)) {
+              if (s[key] != null) out[key] = clamp(Number(s[key]), -limit, limit);
+            }
+            if (s.ratio != null) out.ratio = Number(s.ratio) >= 1.5 ? 2 : 1;
             return out;
           })
         : undefined;
