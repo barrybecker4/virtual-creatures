@@ -205,6 +205,17 @@ describe('zoo runs', () => {
     expect(resumed.best).toBe(whole.best);
   }, 120_000);
 
+  it('check jumpers and swimmers in finer time steps, over the same span of time', async () => {
+    for (const task of ['jump', 'swim', 'walk']) {
+      const creature = createSeedDevelopmental(createRng(3), 0, task, 'linked', 'starfish');
+      const { fitness } = await inProcessEvaluator.retest(creature, task, 0.004);
+      const exactly = (options: object) => evaluateGenotype(creature, task, { startLift: 0.004, ...options });
+      const expected = task === 'walk' ? {} : { dt: 1 / 240, maxSteps: task === 'swim' ? 3600 : 2400 };
+      expect(fitness.scalarFitness).toBe((await exactly(expected)).scalarFitness);
+      if (task !== 'walk') expect(fitness.scalarFitness).not.toBe((await exactly({})).scalarFitness);
+    }
+  });
+
   it('judge a would-be winner by the middle of three starts', async () => {
     const lucky: Evaluator = {
       ...inProcessEvaluator,

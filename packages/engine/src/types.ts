@@ -247,6 +247,8 @@ export interface TaskDefinition {
 
 export interface SimulationState {
   step: number;
+  /** Length of a step in seconds (default 1/60). */
+  dt?: number;
   rootPosition: [number, number, number];
   rootVelocity: [number, number, number];
   maxHeight: number;

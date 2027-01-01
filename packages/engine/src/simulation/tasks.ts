@@ -17,6 +17,11 @@ export interface TaskDefinition {
   setupWorld?: (world: unknown) => void;
   /** Creatures start with every part behind this world X (keeps them clear of obstacles). */
   spawnMaxX?: number;
+  /**
+   * Check promising scores with finer time steps as well as a nudged start. Some jumpers gain
+   * their height, and some swimmers their speed or straight course, from coarse steps alone.
+   */
+  retestFinely?: boolean;
   /** Let bodies use a jumper's rhythm, if they have one. */
   allowsPushOff?: boolean;
   /** Stop simulating creatures that are going nowhere; omit to always run in full. */
@@ -125,6 +130,7 @@ export const walkTask: TaskDefinition = {
 export const jumpTask: TaskDefinition = {
   id: 'jump',
   allowsPushOff: true,
+  retestFinely: true,
   // Only jump: its peak is already banked by the time a body settles. Elsewhere, rules
   // strict enough to spare slow starters saved under 15%, so those modes always run in full.
   stall: { minSeconds: 3, minProgress: 0.02, cycles: 1 },
@@ -258,6 +264,7 @@ export const climbTask: TaskDefinition = {
 
 export const swimTask: TaskDefinition = {
   id: 'swim',
+  retestFinely: true,
   description: 'Maximize COM horizontal displacement while staying submerged (water world)',
   environment: 'water',
   score: (state) => {
@@ -271,7 +278,7 @@ export const swimTask: TaskDefinition = {
     const efficiency = horizontal / (state.comPathLength + 0.35);
     // Paddle quality: articulated hinges + forward progress (analogous to walk gaitFactor)
     const artic = Math.min(1, state.meanHingeExcursion / 1.4);
-    const forwardVel = horizontal / Math.max(1, state.step * (1 / 60) + 0.5);
+    const forwardVel = horizontal / Math.max(1, state.step * (state.dt ?? 1 / 60) + 0.5);
     const thrust = Math.min(1, forwardVel / 2.5);
     const paddleFactor = 0.55 + 0.45 * (0.55 * artic + 0.45 * thrust);
     const raw = {

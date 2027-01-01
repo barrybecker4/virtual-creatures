@@ -1,4 +1,5 @@
 import { evaluateGenotype } from '../simulation/simulate.js';
+import { getTask } from '../simulation/tasks.js';
 import type { Genotype, ScoredGenotype } from '../types.js';
 import { learnController } from './learning.js';
 
@@ -11,7 +12,10 @@ export interface Evaluator {
    * creature as practised: same id and body, with whatever controller it learned.
    */
   evaluate(genotype: Genotype, taskId: string, tries?: number): Promise<ScoredGenotype>;
-  /** Score it once more as it is, from a start that is higher by `startLift` metres. */
+  /**
+   * Score it once more as it is, from a start that is higher by `startLift` metres, and in
+   * finer time steps if the task asks for that.
+   */
   retest(genotype: Genotype, taskId: string, startLift: number): Promise<ScoredGenotype>;
   /** Release any workers. The evaluator must not be used afterwards. */
   dispose(): void;
@@ -24,7 +28,11 @@ export const inProcessEvaluator: Evaluator = {
     learnController(genotype, tries, (g) => evaluateGenotype(g, taskId, { recordReplay: false })),
   retest: async (genotype, taskId, startLift) => ({
     genotype,
-    fitness: await evaluateGenotype(genotype, taskId, { recordReplay: false, startLift }),
+    fitness: await evaluateGenotype(genotype, taskId, {
+      recordReplay: false,
+      startLift,
+      ...(getTask(taskId).retestFinely ? { dt: 1 / 240 } : {}),
+    }),
   }),
   dispose: () => {},
 };
