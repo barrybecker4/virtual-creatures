@@ -15,7 +15,7 @@ import { motorGainsByPart, type MotorGains } from './motorGains.js';
 import { longestCycleSeconds, StallDetector } from './stall.js';
 import { standOnGround } from './spawn.js';
 import { LinkedRhythm, type Senses } from './rhythm.js';
-import type { FitnessResult, Genotype, Phenotype, SimulationFrame, SimulationState } from '../types.js';
+import type { FitnessResult, Genotype, PartAnatomy, Phenotype, SimulationFrame, SimulationState } from '../types.js';
 import {
   climbTask,
   getTask,
@@ -62,6 +62,7 @@ interface BodyHandle {
   collider: RAPIER.Collider;
   /** Rest orientation of the part, carried by its collider (see simulate). */
   partRotation: Quat;
+  anatomy?: PartAnatomy;
   joint?: RAPIER.ImpulseJoint;
   jointLimits: [number, number];
   neurons: Phenotype['controller']['joints'][0]['neurons'];
@@ -366,6 +367,7 @@ export async function simulate(opts: SimulateOptions): Promise<FitnessResult> {
       body,
       collider,
       partRotation: part.rotation,
+      anatomy: part.anatomy,
       jointLimits: part.joint?.limits ?? [-0.7, 0.7],
       neurons: part.neurons,
     };
@@ -620,6 +622,7 @@ export async function simulate(opts: SimulateOptions): Promise<FitnessResult> {
             dimensions: h.dimensions,
             position: [p.x, p.y, p.z] as [number, number, number],
             rotation: partWorldRotation(h),
+            ...(h.anatomy ? { anatomy: h.anatomy } : {}),
           };
         }),
       });

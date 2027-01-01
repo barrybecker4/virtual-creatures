@@ -159,7 +159,8 @@ export class SimpleGenerationalGA implements EvolutionAlgorithm {
 
     const seedTask = ctx.taskId === 'swim' ? 'swim' : 'walk';
     while (next.length < n) {
-      next.push(createImmigrantSeed(ctx.rng, seedTask, ctx.generation + 1, ctx.rhythm));
+      const immigrant = createImmigrantSeed(ctx.rng, seedTask, ctx.generation + 1, ctx.rhythm, ctx.encoding);
+      next.push(immigrant);
     }
 
     return next.slice(0, n);

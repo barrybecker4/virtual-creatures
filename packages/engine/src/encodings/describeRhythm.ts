@@ -1,5 +1,6 @@
 import type { Genotype, NeuronSpec } from '../types.js';
 import { asDirectGraph } from './directGraphOps.js';
+import { asDevelopmental, SENSE_GENES, type DevelopmentalData } from './developmental/genome.js';
 import { linkedDrive } from './rhythmGenes.js';
 
 /** How tightly angles cluster, 0 to 1, and around what angle. */
@@ -11,8 +12,31 @@ function cluster(angles: number[]): { tightness: number; angle: number } {
 
 const TIGHT = 0.85;
 
+/** A grown body names its timing in its genes, so there is nothing to infer from the joints. */
+function describeSharedRhythm({ rhythm, plan, spine, limbs }: DevelopmentalData): string {
+  const out = [`${rhythm.frequency.toFixed(2)} beats per second`];
+  const bends = plan.symmetry === 'bilateral' && spine.segments > 1 && spine.drive.amplitude > 0.15;
+  if (bends) {
+    const wave = Math.abs(spine.drive.wave) > 0.3 ? 'a wave runs along the spine' : 'the spine bends as one';
+    out.push(wave);
+  }
+  const main = limbs[0];
+  if (main) {
+    const facing = Math.cos(main.drive.sides);
+    const ring = plan.symmetry === 'radial' || main.place !== 'sides';
+    if (facing > 0.8) out.push(ring ? 'arms pulse together' : 'left and right limbs move together');
+    else if (facing < -0.8) out.push(ring ? 'neighbouring arms alternate' : 'left and right limbs alternate');
+    else out.push('limbs take turns');
+  }
+  if (rhythm.sensing && limbs.some((l) => SENSE_GENES.some((g) => Math.abs(l.drive[g]) > 0.05))) {
+    out.push('senses the ground or tilt');
+  }
+  return out.join(', ');
+}
+
 /** Plain-words summary of a creature's shared rhythm; undefined if it has none. */
 export function describeRhythm(genotype: Genotype): string | undefined {
+  if (genotype.encoding === 'developmental') return describeSharedRhythm(asDevelopmental(genotype));
   if (genotype.encoding !== 'direct-graph') return undefined;
   const data = asDirectGraph(genotype);
   if (!data.rhythm) return undefined;

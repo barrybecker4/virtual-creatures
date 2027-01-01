@@ -1,4 +1,6 @@
 import { asDirectGraph } from '../encodings/directGraph.js';
+import { asDevelopmental } from '../encodings/developmental/genome.js';
+import { shiftMovement } from '../encodings/developmental/vary.js';
 import { linkedDrive, shiftEverything, shiftWholeBody } from '../encodings/rhythmGenes.js';
 import type { FitnessResult, Genotype, NeuronSpec, ScoredGenotype } from '../types.js';
 import { clamp, createRng } from '../util/rng.js';
@@ -21,6 +23,8 @@ export interface LearnOptions {
   pGlobal: number;
   /** The same for a linked rhythm, where a shift across the body is a retimed gait. */
   pGlobalLinked: number;
+  /** The same for a grown body, whose every movement gene is shared by many joints. */
+  pGlobalShared: number;
   /** After `giveUpAfter` tries, stop if still below this share of the parent's score. */
   giveUpBelow: number;
   giveUpAfter: number;
@@ -32,6 +36,7 @@ export const LEARN_DEFAULTS: LearnOptions = {
   shrink: 0.87,
   pGlobal: 0.35,
   pGlobalLinked: 0.7,
+  pGlobalShared: 0.5,
   giveUpBelow: 0.5,
   giveUpAfter: 2,
 };
@@ -81,11 +86,17 @@ function limbNeurons(genotype: Genotype): NeuronSpec[][] {
  * grows body and rhythm from one network, so tuning one would reshape the other.
  */
 export function canLearn(genotype: Genotype): boolean {
+  if (genotype.encoding === 'developmental') return true;
   return genotype.encoding === 'direct-graph' && limbNeurons(genotype).length > 0;
 }
 
 function varied(genotype: Genotype, size: number, rng: () => number, o: LearnOptions): Genotype {
   const next = structuredClone(genotype);
+  if (next.encoding === 'developmental') {
+    const one = rng() < o.pGlobalShared;
+    shiftMovement(asDevelopmental(next), rng, () => gaussian(rng) * size * (one ? 1.5 : 1), !one);
+    return next;
+  }
   const data = asDirectGraph(next);
   if (data.rhythm && Object.values(data.nodes).some(linkedDrive)) {
     const draw = () => gaussian(rng) * size;

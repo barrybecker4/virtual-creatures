@@ -1,4 +1,5 @@
-import type { Genotype, RhythmKind } from '../../types.js';
+import type { EncodingKind, Genotype, RhythmKind } from '../../types.js';
+import { createSeedDevelopmental } from '../developmental/seeds.js';
 import { withRhythm } from '../rhythmGenes.js';
 import type { TaskSeedBank } from './morphologySeed.js';
 import { swimSeedBank } from './swimSeeds.js';
@@ -26,8 +27,12 @@ export function createImmigrantSeed(
   taskId: string,
   generation: number,
   rhythm: RhythmKind = 'separate',
+  encoding: EncodingKind = 'direct-graph',
 ): Genotype {
-  const g = withRhythm(seedBankForTask(taskId).create(rng, generation), rhythm, rng);
+  const g =
+    encoding === 'developmental'
+      ? createSeedDevelopmental(rng, generation, taskId, rhythm)
+      : withRhythm(seedBankForTask(taskId).create(rng, generation), rhythm, rng);
   return {
     ...g,
     metadata: { ...g.metadata, immigrant: true },

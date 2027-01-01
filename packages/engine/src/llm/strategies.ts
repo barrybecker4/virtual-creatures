@@ -12,7 +12,7 @@ export class LLMGuidedMutation implements MutationStrategy {
   async mutate(genotype: Genotype, ctx: EvolutionContext): Promise<Genotype> {
     if (genotype.encoding !== 'direct-graph') {
       throw new Error(
-        'LLM-guided mutation requires direct-graph encoding. Use random mutation with CPPN, or switch encoding to direct-graph.',
+        'LLM-guided mutation requires direct-graph encoding. Use random mutation with other encodings, or switch encoding to direct-graph.',
       );
     }
     const prompt = buildMutationPrompt(genotype, ctx);
@@ -29,7 +29,7 @@ export class LLMGuidedCrossover implements CrossoverStrategy {
   async crossover(a: Genotype, b: Genotype, ctx: EvolutionContext): Promise<Genotype> {
     if (a.encoding !== 'direct-graph' || b.encoding !== 'direct-graph') {
       throw new Error(
-        'LLM-guided crossover requires direct-graph encoding. Use subtree crossover with CPPN, or switch encoding to direct-graph.',
+        'LLM-guided crossover requires direct-graph encoding. Use subtree crossover with other encodings, or switch encoding to direct-graph.',
       );
     }
     const prompt = buildCrossoverPrompt(a, b, ctx);

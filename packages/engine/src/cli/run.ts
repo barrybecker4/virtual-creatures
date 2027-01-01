@@ -2,7 +2,7 @@
 import { availableParallelism } from 'node:os';
 import { inProcessEvaluator } from '../evolution/evaluator.js';
 import { DEFAULT_LEARNING_TRIES, DEFAULT_RHYTHM, runEvolution } from '../evolution/runner.js';
-import type { RhythmKind } from '../types.js';
+import type { EncodingKind, RhythmKind } from '../types.js';
 import { createNodeEvaluator } from './nodeEvaluator.js';
 
 function arg(name: string, fallback?: string): string | undefined {
@@ -22,9 +22,10 @@ async function main() {
     throw new Error(`--rhythm must be separate, linked or sensing, not ${rhythm}`);
   }
   const taskId = arg('task', 'walk')!;
-  const encoding = (arg('encoding', 'direct-graph') ?? 'direct-graph') as
-    | 'direct-graph'
-    | 'cppn';
+  const encoding = arg('encoding', 'direct-graph') as EncodingKind;
+  if (!['direct-graph', 'cppn', 'developmental'].includes(encoding)) {
+    throw new Error(`--encoding must be direct-graph, cppn or developmental, not ${encoding}`);
+  }
   const mutation = (arg('mutation', 'random') ?? 'random') as
     | 'random'
     | 'llm-guided'

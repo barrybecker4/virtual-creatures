@@ -1,6 +1,6 @@
 /** Core strategy interfaces — everything variational is pluggable. */
 
-export type EncodingKind = 'direct-graph' | 'cppn';
+export type EncodingKind = 'direct-graph' | 'cppn' | 'developmental';
 
 /** Format-agnostic genotype; concrete encodings live in `data`. */
 export interface Genotype {
@@ -109,6 +109,23 @@ export interface CppnConnection {
   innovation: number;
 }
 
+export type PartRole = 'spine' | 'head' | 'limb' | 'fin' | 'claw' | 'tentacle';
+
+/** What a part of a grown body is, for drawing it. */
+export interface PartAnatomy {
+  role: PartRole;
+  /** Place along the spine (0 = head) or outward along the limb (0 = at the body). */
+  segment: number;
+  /** Limb type and which copy of it; absent on the spine. */
+  limb?: number;
+  copy?: number;
+  /** -1 or 1 on mirrored limbs, 0 for parts on the midline or in a ring. */
+  side: -1 | 0 | 1;
+  /** Radius where the part starts (local +Y) and ends (local -Y). */
+  startRadius: number;
+  endRadius: number;
+}
+
 export interface RigidPart {
   id: string;
   shape: 'box' | 'capsule';
@@ -123,6 +140,8 @@ export interface RigidPart {
     anchor: [number, number, number];
   };
   neurons: NeuronSpec[];
+  /** Present on grown bodies. */
+  anatomy?: PartAnatomy;
 }
 
 export interface RigidBodyGraph {
@@ -153,6 +172,7 @@ export interface SimulationFrame {
     dimensions: [number, number, number];
     position: [number, number, number];
     rotation: [number, number, number, number];
+    anatomy?: PartAnatomy;
   }>;
 }
 
@@ -171,6 +191,8 @@ export interface EvolutionContext {
   taskDescription: string;
   /** Task id for immigrant seeding (walk / swim / …). */
   taskId?: string;
+  /** Encoding of immigrants (default 'direct-graph'). */
+  encoding?: EncodingKind;
   /** Rhythm given to immigrants (default 'separate'). */
   rhythm?: RhythmKind;
   rng: () => number;

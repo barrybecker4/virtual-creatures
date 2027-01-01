@@ -1,3 +1,4 @@
+import { asDevelopmental, bodyGenes } from '../encodings/developmental/genome.js';
 import type { DirectGraphData, Genotype, ScoredGenotype } from '../types.js';
 
 /**
@@ -12,6 +13,7 @@ export function bodyAge(genotype: Genotype): number {
 
 /** Everything that shapes the body; the neurons that drive it are left out. */
 function bodyOf(genotype: Genotype): string {
+  if (genotype.encoding === 'developmental') return JSON.stringify(bodyGenes(asDevelopmental(genotype)));
   // A CPPN grows body and controller from one network, so any change to it is a body change
   if (genotype.encoding !== 'direct-graph') return JSON.stringify(genotype.data);
   const data = genotype.data as DirectGraphData;

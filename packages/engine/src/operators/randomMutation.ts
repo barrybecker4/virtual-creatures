@@ -4,6 +4,7 @@ import {
   listNodeIds,
 } from '../encodings/directGraph.js';
 import { mutateRhythm, newDrive } from '../encodings/rhythmGenes.js';
+import { mutateDevelopmental } from '../encodings/developmental/vary.js';
 import { asCppn, nextInnovation } from '../encodings/cppn.js';
 import type {
   EvolutionContext,
@@ -370,6 +371,9 @@ export class RandomMutation implements MutationStrategy {
 
   async mutate(genotype: Genotype, ctx: EvolutionContext): Promise<Genotype> {
     if (genotype.encoding === 'cppn') return mutateCppn(genotype, ctx);
+    if (genotype.encoding === 'developmental') {
+      return mutateDevelopmental(genotype, ctx, mutationScale(ctx.generation));
+    }
     return mutateDirectGraph(genotype, ctx);
   }
 }

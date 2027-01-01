@@ -3,6 +3,7 @@ import {
   DirectGraphEditor,
   listNodeIds,
 } from '../encodings/directGraph.js';
+import { crossoverDevelopmental } from '../encodings/developmental/vary.js';
 import { asCppn } from '../encodings/cppn.js';
 import type { CrossoverStrategy, EvolutionContext, Genotype } from '../types.js';
 import { pick, uuid } from '../util/rng.js';
@@ -83,6 +84,7 @@ export class SubtreeCrossover implements CrossoverStrategy {
       };
     }
     if (a.encoding === 'cppn') return crossoverCppn(a, b, ctx);
+    if (a.encoding === 'developmental') return crossoverDevelopmental(a, b, ctx);
     return subtreeCrossoverDirect(a, b, ctx);
   }
 }

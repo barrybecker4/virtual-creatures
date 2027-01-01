@@ -1,4 +1,5 @@
 import { createSeedCppn } from '../encodings/cppn.js';
+import { createSeedDevelopmental } from '../encodings/developmental/seeds.js';
 import { createSeedDirectGraph } from '../encodings/directGraph.js';
 import { MapElitesAlgorithm, SimpleGenerationalGA, type ArchiveSnapshot } from './algorithms.js';
 import { RandomMutation } from '../operators/randomMutation.js';
@@ -271,9 +272,9 @@ export function seedPopulation(
     out.push(cloneEliteSeed(elite, rng));
   }
   while (out.length < n) {
-    out.push(
-      encoding === 'cppn' ? createSeedCppn(rng, 0) : createSeedDirectGraph(rng, 0, variant, opts?.rhythm),
-    );
+    if (encoding === 'cppn') out.push(createSeedCppn(rng, 0));
+    else if (encoding === 'developmental') out.push(createSeedDevelopmental(rng, 0, taskId, opts?.rhythm));
+    else out.push(createSeedDirectGraph(rng, 0, variant, opts?.rhythm));
   }
   return out;
 }
@@ -348,6 +349,7 @@ export async function runEvolution(config: RunConfig): Promise<{
       taskDescription: task.description,
       taskId: config.taskId,
       rhythm: config.rhythm,
+      encoding: config.encoding,
       rng,
     };
     genotypes = await ops.algorithm.runGeneration(population, ops, ctx);
@@ -429,6 +431,7 @@ export async function runEvolution(config: RunConfig): Promise<{
       taskDescription: task.description,
       taskId: config.taskId,
       rhythm: config.rhythm,
+      encoding: config.encoding,
       rng,
     };
     genotypes = await ops.algorithm.runGeneration(population, ops, ctx);

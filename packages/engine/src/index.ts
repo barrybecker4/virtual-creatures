@@ -19,6 +19,8 @@ export {
   DirectGraphEditor,
   nodeCapForTask,
 } from './encodings/directGraph.js';
+export { describeBody } from './encodings/developmental/describe.js';
+export { createSeedDevelopmental, LAND_PLANS, WATER_PLANS } from './encodings/developmental/seeds.js';
 export { describeRhythm } from './encodings/describeRhythm.js';
 export { createSeedCppn, asCppn, evaluateCppn } from './encodings/cppn.js';
 export { decode, decodeDirectGraph, decodeCppn } from './encodings/decode.js';

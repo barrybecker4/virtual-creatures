@@ -1,5 +1,6 @@
 import { asCppn, evaluateCppn } from './cppn.js';
 import { asDirectGraph } from './directGraph.js';
+import { growBody } from './developmental/grow.js';
 import { computeChildAttachFrame } from '../kinematics/bodyKinematics.js';
 import type {
   Genotype,
@@ -248,5 +249,6 @@ export function decodeCppn(genotype: Genotype): Phenotype {
 export function decode(genotype: Genotype): Phenotype {
   if (genotype.encoding === 'direct-graph') return decodeDirectGraph(genotype);
   if (genotype.encoding === 'cppn') return decodeCppn(genotype);
+  if (genotype.encoding === 'developmental') return growBody(genotype);
   throw new Error(`Unknown encoding: ${(genotype as Genotype).encoding}`);
 }
