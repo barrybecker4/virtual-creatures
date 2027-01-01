@@ -246,15 +246,15 @@ export interface SimulationState {
   meanUpright: number;
   /** Mean root angular speed (rad/s). High values indicate tumbling / rolling. */
   meanRootAngSpeed: number;
-  /** Fraction of scored steps the root (torso) was near the ground. */
+  /** Fraction of scored steps the root (torso) was touching the ground. */
   torsoGroundFraction: number;
-  /** Mean fraction of non-root parts near the ground each step. */
+  /** Mean fraction of non-root parts touching the ground each step. */
   limbContactFraction: number;
   /** Mean relative angular speed across hinges (rad/s) — articulation activity. */
   meanHingeExcursion: number;
   /** Number of non-root parts (candidate limbs). */
   limbCount: number;
-  /** Mean number of limbs near the ground each step. */
+  /** Mean number of limbs touching the ground each step. */
   meanLimbContactCount: number;
   /**
    * Fraction of steps where the limb-contact mask changed (stepping / gait).

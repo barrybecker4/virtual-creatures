@@ -215,18 +215,6 @@ function maxJointAnchorError(handles: BodyHandle[]): number {
   return maxErr;
 }
 
-/** Conservative radius for near-ground contact heuristics. */
-function approxRadius(h: BodyHandle): number {
-  return Math.max(h.dimensions[0], h.dimensions[1], h.dimensions[2]) * 0.5;
-}
-
-/** Ground surface is at y≈0; treat parts whose lowest extent is within eps as contacting.
- * Climb stairs use elevated treads — this flat heuristic under-reports contact on upper steps.
- * Climb scoring does not use gait metrics; revisit with groundHeightAt(x,z) if needed. */
-function nearGround(h: BodyHandle, groundEps = 0.14): boolean {
-  return h.body.translation().y - approxRadius(h) < groundEps;
-}
-
 /** Whether the part rests on the ground, a stair or anything else that cannot move. */
 function touchingGround(world: RAPIER.World, h: BodyHandle): boolean {
   let touching = false;
@@ -240,6 +228,24 @@ function touchingGround(world: RAPIER.World, h: BodyHandle): boolean {
     });
   });
   return touching;
+}
+
+/** Steps a part must stay down, or up, before it counts: ignores chatter on landing. */
+const FOOTING_STEPS = 3;
+
+/** Contact as a gait sees it: a footfall lasts, a part rattling on the ground is one contact. */
+class Footing {
+  private down = false;
+  private disagreeing = 0;
+
+  update(touching: boolean): boolean {
+    this.disagreeing = touching === this.down ? 0 : this.disagreeing + 1;
+    if (this.disagreeing >= FOOTING_STEPS) {
+      this.down = touching;
+      this.disagreeing = 0;
+    }
+    return this.down;
+  }
 }
 
 /** Fixed cuboid staircase + summit platform for the climb task. */
@@ -475,6 +481,7 @@ export async function simulate(opts: SimulateOptions): Promise<FitnessResult> {
   let hingeExcursionSum = 0;
   let contactFlips = 0;
   let metricSteps = 0;
+  const footing = new Map(handles.map((h) => [h.partId, new Footing()]));
   let prevContactMask = '';
   const limbHandles = handles.filter((h) => h.partId !== rootHandle.partId);
   state.limbCount = limbHandles.length;
@@ -573,12 +580,12 @@ export async function simulate(opts: SimulateOptions): Promise<FitnessResult> {
     uprightSum += rootUpright(rootHandle);
     const rw = rootHandle.body.angvel();
     angSpeedSum += Math.hypot(rw.x, rw.y, rw.z);
-    if (nearGround(rootHandle)) torsoGroundSteps += 1;
+    if (footing.get(rootHandle.partId)!.update(touchingGround(world, rootHandle))) torsoGroundSteps += 1;
     if (limbHandles.length > 0) {
       let contacting = 0;
       let mask = '';
       for (const h of limbHandles) {
-        const hit = nearGround(h);
+        const hit = footing.get(h.partId)!.update(touchingGround(world, h));
         if (hit) contacting += 1;
         mask += hit ? '1' : '0';
       }
