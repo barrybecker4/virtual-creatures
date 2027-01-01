@@ -1,13 +1,13 @@
 import { env } from '$env/dynamic/public';
 import { writable } from 'svelte/store';
 import { DEFAULT_LEARNING_TRIES, DEFAULT_RHYTHM } from '@vc/engine';
-import type { FitnessResult, Genotype, RhythmKind, ScoredGenotype, SimulationFrame, ArchiveSnapshot } from '@vc/engine';
+import type { EncodingKind, FitnessResult, Genotype, RhythmKind, ScoredGenotype, SimulationFrame, ArchiveSnapshot } from '@vc/engine';
 
 const defaultLlmBaseUrl = env.PUBLIC_LLM_BASE_URL?.replace(/\/$/, '') || 'http://127.0.0.1:8791';
 
 export interface RunSetup {
   taskId: 'walk' | 'jump' | 'reach' | 'swim' | 'climb';
-  encoding: 'direct-graph' | 'cppn';
+  encoding: EncodingKind;
   mutation: 'random' | 'llm-guided' | 'scheduled';
   crossover: 'subtree' | 'llm-guided';
   selection: 'tournament' | 'novelty';

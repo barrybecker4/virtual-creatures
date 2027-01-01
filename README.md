@@ -18,6 +18,7 @@ pnpm install
 pnpm test                 # engine unit + physics tests
 pnpm engine:run           # headless evolution CLI
 pnpm engine:run -- --task swim --learning-tries 8   # practice runs per new creature, 0 = off
+pnpm engine:run -- --task swim --encoding developmental  # developmental | direct-graph | cppn
 pnpm engine:run -- --task walk --rhythm sensing     # separate | linked | sensing
 pnpm engine:run -- --encoding cppn --mutation random --generations 6
 pnpm eval                 # strategy comparison harness (Phase 8)
@@ -44,6 +45,8 @@ The worker must be running (`pnpm dev:worker`, port **8791**) with `ANTHROPIC_AP
 **Learning tries:** before a new creature is judged, it gets this many practice runs (default 8) to tune how it moves on a fixed body. What it learns is inherited, and creatures compete with others whose bodies are of similar age. CPPN creatures skip practice, because one network grows both their body and their movement.
 
 **Rhythm:** how new creatures time their joints. *Linked* gives the whole body one beat, and each joint trails the one it hangs from by an evolved delay, so waves, trots and slithers are a small step away. *Linked + touch and tilt* also lets ground contact and leaning change the movement. *Separate joints* is the old way, each joint on its own clock. Saved creatures keep the rhythm they evolved with, and CPPN creatures always use separate clocks.
+
+**Grown bodies (`developmental` encoding):** a short list of genes grows into the body: a tapering spine, left/right or radial symmetry, and a few limb types that branch into fins, paddles, claws or tentacles. Limbs of one type share their genes, so one mutation changes them all, and mirrored parts are never stored. They always share one rhythm. AI-guided mutation and crossover need Direct graph bodies.
 
 **Gallery / Elites playback:** favoriting stores the full genotype + task so `/gallery` and `/elites` can re-simulate and animate any saved creature. Re-run `pnpm db:migrate:local` after pulling (includes gallery `genotype_json` / `task_id` columns). Legacy gallery rows without a genotype must be re-favorited to play.
 

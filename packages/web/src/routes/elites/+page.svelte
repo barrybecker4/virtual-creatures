@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import type { Genotype } from '@vc/engine';
+  import type { EncodingKind, Genotype } from '@vc/engine';
   import { setup } from '$lib/stores';
   import CreaturePlaybackPanel from '$lib/CreaturePlaybackPanel.svelte';
 
@@ -20,7 +20,7 @@
   let loading = $state(true);
   let busy = $state(false);
   let filterTask = $state<'walk' | 'jump' | 'reach' | 'swim' | 'climb' | ''>($setup.taskId);
-  let filterEncoding = $state<'direct-graph' | 'cppn' | ''>($setup.encoding);
+  let filterEncoding = $state<EncodingKind | ''>($setup.encoding);
   let selected = $state<EliteRow | null>(null);
 
   function canPlay(item: EliteRow): item is EliteRow & { genotype: Genotype } {
@@ -118,6 +118,7 @@
         <option value="">All</option>
         <option value="direct-graph">Direct graph</option>
         <option value="cppn">CPPN</option>
+        <option value="developmental">Grown body</option>
       </select>
     </label>
     <button type="button" onclick={() => void load()} disabled={busy}>Refresh</button>

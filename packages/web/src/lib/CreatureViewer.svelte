@@ -12,6 +12,7 @@
     CLIMB_TARGET,
   } from '@vc/engine';
   import * as THREE from 'three';
+  import { createPartMesh } from '$lib/partMesh';
   import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 
   interface Props {
@@ -45,33 +46,11 @@
   const camOffset = new THREE.Vector3(3.2, 2.2, 4.5);
   const _centroid = new THREE.Vector3();
 
-  function geometryForPart(
-    shape: 'box' | 'capsule',
-    dims: [number, number, number],
-  ): THREE.BufferGeometry {
-    const [w, h, d] = dims;
-    if (shape === 'capsule') {
-      const radius = Math.max(0.02, Math.max(w, d) * 0.5);
-      const cylLen = Math.max(0.02, h - 2 * radius);
-      return new THREE.CapsuleGeometry(radius, cylLen, 6, 12);
-    }
-    return new THREE.BoxGeometry(Math.max(0.02, w), Math.max(0.02, h), Math.max(0.02, d));
-  }
-
-  function ensureMesh(
-    id: string,
-    shape: 'box' | 'capsule',
-    dims: [number, number, number],
-  ): THREE.Mesh {
+  function ensureMesh(part: SimulationFrame['parts'][number]): THREE.Mesh {
+    const { id } = part;
     let m = partMeshes.get(id);
     if (m) return m;
-    const geo = geometryForPart(shape, dims);
-    const mat = new THREE.MeshStandardMaterial({
-      color: new THREE.Color().setHSL((partMeshes.size * 0.17) % 1, 0.5, 0.5),
-      roughness: 0.5,
-      metalness: 0.04,
-    });
-    m = new THREE.Mesh(geo, mat);
+    m = createPartMesh(part, partMeshes.size);
     m.castShadow = true;
     m.receiveShadow = true;
     scene.add(m);
@@ -93,9 +72,7 @@
 
   function applyFrame(frame: SimulationFrame) {
     for (const p of frame.parts) {
-      const dims = p.dimensions ?? ([0.2, 0.2, 0.2] as [number, number, number]);
-      const shape = p.shape ?? 'box';
-      const mesh = ensureMesh(p.id, shape, dims);
+      const mesh = ensureMesh(p);
       mesh.position.set(...p.position);
       mesh.quaternion.set(p.rotation[0], p.rotation[1], p.rotation[2], p.rotation[3]);
     }

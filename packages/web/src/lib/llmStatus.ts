@@ -12,7 +12,8 @@ export function setupLlmEncodingError(
   setup: Pick<RunSetup, 'encoding' | 'mutation' | 'crossover'>,
 ): string | null {
   if (setup.encoding === 'direct-graph' || !setupUsesLlm(setup)) return null;
-  return 'LLM-guided operators require Direct graph encoding. CPPN is not supported for LLM edits.';
+  const name = setup.encoding === 'cppn' ? 'CPPN' : 'Grown';
+  return `LLM-guided operators require Direct graph encoding. ${name} bodies are not supported for LLM edits, so use Random GA and Subtree with them.`;
 }
 
 export interface LlmWorkerHealth {

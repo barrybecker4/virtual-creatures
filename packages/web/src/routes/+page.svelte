@@ -39,12 +39,12 @@
     saveRunCheckpoint,
     type RunCheckpoint,
   } from '$lib/runCheckpoint';
-  import { describeRhythm, type EvolutionResumeState, type LearningRecord } from '@vc/engine';
+  import { describeBody, describeRhythm, type EvolutionResumeState, type LearningRecord } from '@vc/engine';
 
   const tips = {
     task: 'Fitness objective. Walk/swim maximize distance; jump maximizes height; reach scores proximity to a target; climb reaches a summit atop stairs (with an elevation gate).',
     encoding:
-      'How bodies are represented. Direct graph is an articulated limb tree (Sims-style). CPPN grows soft-body voxel morphology.',
+      'How bodies are represented. Grown: genes for a spine, symmetry and limb types, so one mutation can change every leg at once. Direct graph is an articulated limb tree (Sims-style). CPPN grows soft-body voxel morphology.',
     mutation:
       'How offspring vary. Random applies GA edits; LLM-guided proposes structural changes via the proxy (requires ANTHROPIC_API_KEY); scheduled mixes macro LLM edits with micro random tweaks.',
     crossover:
@@ -711,6 +711,9 @@
 
   $: selectedLearning = $selected?.genotype.metadata?.learning as LearningRecord | undefined;
 
+  $: selectedBody = $selected ? describeBody($selected.genotype) : undefined;
+  // Grown bodies always share one rhythm
+  $: if ($setup.encoding === 'developmental' && $setup.rhythm === 'separate') $setup.rhythm = 'linked';
   $: selectedRhythm = $selected ? describeRhythm($selected.genotype) : undefined;
 
   $: rankedPopulation = [...$population].sort(
@@ -777,6 +780,7 @@
       <label>
         Encoding
         <select bind:value={$setup.encoding} disabled={$running}>
+          <option value="developmental">Grown (spine, fins, tentacles)</option>
           <option value="direct-graph">Direct graph (Sims)</option>
           <option value="cppn">CPPN / soft-body voxels</option>
         </select>
@@ -861,7 +865,7 @@
         <select bind:value={$setup.rhythm} disabled={$running || $setup.encoding === 'cppn'}>
           <option value="linked">Linked</option>
           <option value="sensing">Linked + touch and tilt</option>
-          <option value="separate">Separate joints (old)</option>
+          <option value="separate" disabled={$setup.encoding === 'developmental'}>Separate joints (old)</option>
         </select>
       </label>
     </Tip>
@@ -991,6 +995,9 @@
           Practice: {selectedLearning.before.toFixed(3)} → {selectedLearning.after.toFixed(3)}
           in {selectedLearning.tries} tries
         </p>
+      {/if}
+      {#if selectedBody}
+        <p class="meta">Body: {selectedBody}</p>
       {/if}
       {#if selectedRhythm}
         <p class="meta">Rhythm: {selectedRhythm}</p>
