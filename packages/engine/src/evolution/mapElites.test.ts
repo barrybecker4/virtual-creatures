@@ -8,7 +8,7 @@ import { RandomMutation } from '../operators/randomMutation.js';
 import { TournamentSelection } from '../operators/selection.js';
 import { SubtreeCrossover } from '../operators/subtreeCrossover.js';
 import { evaluateGenotype } from '../simulation/simulate.js';
-import type { EvolutionContext, Genotype, ScoredGenotype } from '../types.js';
+import type { EncodingKind, EvolutionContext, Genotype, ScoredGenotype } from '../types.js';
 import { createRng } from '../util/rng.js';
 import { bodyTraits } from './bodyTraits.js';
 import { inProcessEvaluator, type Evaluator } from './evaluator.js';
@@ -115,6 +115,17 @@ describe('zoo of body kinds', () => {
     const winners = new Map(zoo.snapshot().cells.map((c) => [nicheKey(c), c.fitness]));
     const bred = (await zoo.runGeneration(Array(60).fill(zoo.winners()[0]!), ops, ctx(1))).filter((g) => g.parentIds.length);
     for (const child of bred) expect(child.metadata!.scoreToBeat).toBe(winners.get(nicheKey(nicheOf(child))) ?? 0);
+  });
+
+  it('brings in newcomers of the encoding being evolved', async () => {
+    const seeds = { cppn: createSeedCppn(createRng(1)), developmental: grown('crab'), 'direct-graph': createSeedSnake(createRng(1)) };
+    for (const [encoding, seed] of Object.entries(seeds)) {
+      const zoo = new MapElitesAlgorithm(false, { ...ZOO_DEFAULTS, newcomers: 0.5 });
+      const population = Array(10).fill(scored(seed, 1));
+      zoo.ingest(population);
+      const next = await zoo.runGeneration(population, ops, { ...ctx(1, 77), encoding: encoding as EncodingKind });
+      expect(new Set(next.map((g) => g.encoding))).toEqual(new Set([encoding]));
+    }
   });
 
   it('breeds from the creatures the user starred', async () => {

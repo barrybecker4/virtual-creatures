@@ -7,6 +7,7 @@ import type {
   ScoredGenotype,
   SelectionStrategy,
 } from '../types.js';
+import { createSeedCppn } from '../encodings/cppn.js';
 import { createImmigrantSeed } from '../encodings/directGraph.js';
 import { uuid } from '../util/rng.js';
 import { asNewborn, selectSurvivors } from './bodyAge.js';
@@ -198,7 +199,12 @@ export class MapElitesAlgorithm implements EvolutionAlgorithm {
     }
     while (next.length < n) {
       const seedTask = ctx.taskId === 'swim' ? 'swim' : 'walk';
-      next.push(createImmigrantSeed(rng, seedTask, ctx.generation + 1, ctx.rhythm, ctx.encoding));
+      // A newcomer of another encoding would fill places that this run's own bodies never compete for
+      next.push(
+        ctx.encoding === 'cppn'
+          ? createSeedCppn(rng, ctx.generation + 1)
+          : createImmigrantSeed(rng, seedTask, ctx.generation + 1, ctx.rhythm, ctx.encoding),
+      );
     }
     return next;
   }
