@@ -29,7 +29,7 @@ tag = "v1"
 new_sqlite_classes = ["EvolutionRun"]
 
 [vars]
-ANTHROPIC_MODEL = "claude-haiku-4-5-20251001"
+ANTHROPIC_MODEL = "claude-haiku-5-5"
 # low, medium or high lets the model think before it answers (Haiku 5.5 and later)
 # ANTHROPIC_EFFORT = "low"
 

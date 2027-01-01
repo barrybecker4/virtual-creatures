@@ -39,16 +39,12 @@ const SCORING: Record<string, string> = {
 
 /** What a grown body needs to do well; the direct-graph hints talk about its nodes instead. */
 const GROWN_ADVICE: Record<string, string> = {
-  walk:
-    'Legs must reach below the belly to carry it. A leg pushes the body along by swinging fore and aft while it ' +
-    'lifts on the way back, so the joints at the body and further out should differ in direction and timing.',
+  walk: 'Good walkers here are often low crawlers on sideways legs with bent knees, not upright animals.',
   jump:
     'Limbs push off best pointing down and moving up and down together (sides 0, along 0). A snap far from 0 gives ' +
     'a quick push and slow return. A lighter body rises further.',
   reach: 'It must move forward, so the two sides should push equally.',
-  climb:
-    'It must go straight ahead, so the two sides should push equally. Feet must lift higher than a step, and legs ' +
-    'must reach below the belly.',
+  climb: 'It must go straight ahead, so the two sides should push equally, and feet must lift higher than a step.',
   swim:
     'Broad surfaces (fins, paddles) give thrust when a joint sweeps them face-on, and hinged sections that trail ' +
     'behind make a better stroke. A wave running down a long spine or tail also drives it. Slim bodies drag less.',
@@ -236,6 +232,9 @@ export function buildCrossoverPrompt(a: Genotype, b: Genotype, ctx: EvolutionCon
   ].join('\n\n');
 }
 
+/** Above this score a creature has a gait worth keeping, in every task but reach. */
+const WORKING_SCORE = 0.5;
+
 /** What each gene does. Sides, directions and timing are shared by every part a gene describes. */
 const GENE_NOTES: Record<'plan' | 'spine' | 'limb', Record<string, string>> = {
   plan: {
@@ -374,7 +373,8 @@ function describeRun(raw: Record<string, number> = {}): string {
 export function buildGenePrompt(genotype: Genotype, ctx: EvolutionContext, outcomes: EditOutcome[] = []): string {
   const data = asDevelopmental(genotype);
   const parent = lastResult(genotype, ctx.populationHistory);
-  const score = genotype.metadata?.parentFitness ?? parent?.scalarFitness;
+  const given = genotype.metadata?.parentFitness;
+  const score = typeof given === 'number' ? given : parent?.scalarFitness;
   const best = Math.max(0, ...(ctx.populationHistory.at(-1) ?? []).map((f) => f.scalarFitness));
   const ran = describeRun(parent?.raw);
   return [
@@ -384,9 +384,12 @@ export function buildGenePrompt(genotype: Genotype, ctx: EvolutionContext, outco
     `Genes, with their limits:\n${geneTable(data)}`,
     `This creature: ${describeGrown(genotype)}`,
     `Its genes: ${JSON.stringify(serializeGenes(genotype))}`,
-    `It scored ${typeof score === 'number' ? score.toFixed(2) : 'nothing yet'}; the best of the latest generation scored ${best.toFixed(2)}.${ran ? ` It ${ran}.` : ''}`,
+    `It scored ${score?.toFixed(2) ?? 'nothing yet'}; the best of the latest generation scored ${best.toFixed(2)}.${ran ? ` It ${ran}.` : ''}`,
     ...outcomeLines(outcomes),
-    `Propose one change that is likely to raise the score: a clear idea carried out in 1 to 6 genes, by enough to matter but keeping what already works. After your edit the creature tunes its own timing and strength genes a little by practice, so favour changes that practice cannot find: shape, limbs, joint directions, or a different gait. You can add a limb type (at most ${MAX_LIMB_TYPES}) or remove one.`,
+    score !== undefined && score > WORKING_SCORE
+      ? `This creature already works. Its genes evolved together, so moving several of them, or moving one far toward a textbook value, nearly always breaks its gait. Propose one modest change: 1 or 2 genes, each by at most a tenth of its range, aimed at a weakness you can see in how it moved.`
+      : `This creature barely works yet. Propose one bold change, a clear idea carried out in 1 to 6 genes: shape, limbs, joint directions or a different gait. You can add a limb type (at most ${MAX_LIMB_TYPES}) or remove one.`,
+    `After your edit the creature tunes its own timing and strength genes a little by practice, so prefer genes of shape.`,
   ].join('\n\n');
 }
 

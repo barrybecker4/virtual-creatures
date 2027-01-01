@@ -40,7 +40,12 @@ cp .dev.vars.example .dev.vars   # set ANTHROPIC_API_KEY
 pnpm dev                         # or from repo root: pnpm dev:worker
 ```
 
-The worker must be running (`pnpm dev:worker`, port **8791**) with `ANTHROPIC_API_KEY` in `packages/worker/.dev.vars`. Restart the worker after editing `.dev.vars`. The UI blocks LLM-guided / scheduled runs when the key is missing — there is no silent fallback to random mutation.
+The worker must be running (`pnpm dev:worker`, port **8791**) with `ANTHROPIC_API_KEY` in `packages/worker/.dev.vars`. Restart the worker after editing `.dev.vars`. The UI blocks LLM-guided / scheduled runs when the key is missing.
+
+- **What it edits:** on Grown bodies the model sees the genes, how the creature moved and which recent edits helped, and proposes a few gene changes with its reason (shown under *LLM reasoning*). LLM-guided crossover chooses which spine, beat and limbs come from each parent. On Direct graph bodies it rewrites limbs. CPPN bodies are not supported.
+- **When a call fails** or its edit changes nothing, a random change stands in. The Run page counts these, along with calls and cost. If the model cannot be used at all (wrong key, no credit, or 8 failures in a row) the run stops and says why.
+- **Cost:** calls cost money. With the default model (`ANTHROPIC_MODEL` in `packages/worker/wrangler.toml`), a 12-generation Scheduled hybrid run with 24 creatures made about 40 calls for $0.02.
+- **Does it help?** In small tests single LLM edits beat ordinary random ones more often, but whole runs did not score higher, so Random GA stays the default.
 
 **Elites pool:** finished runs auto-save their best creature to D1. On the Run page, the **Elite seed** slider (default 0%) mixes that pool into generation 0 so you do not always cold-start. Manage the collection at `/elites` (view / delete / clear / play). Requires the worker + migrations above.
 
@@ -48,7 +53,7 @@ The worker must be running (`pnpm dev:worker`, port **8791**) with `ANTHROPIC_AP
 
 **Rhythm:** how new creatures time their joints. *Linked* gives the whole body one beat, and each joint trails the one it hangs from by an evolved delay, so waves, trots and slithers are a small step away. *Linked + touch and tilt* also lets ground contact and leaning change the movement. *Separate joints* is the old way, each joint on its own clock. Saved creatures keep the rhythm they evolved with, and CPPN creatures always use separate clocks.
 
-**Grown bodies (`developmental` encoding):** a short list of genes grows into the body: a tapering spine, left/right or radial symmetry, and a few limb types that branch into fins, paddles, claws or tentacles. Limbs of one type share their genes, so one mutation changes them all, and mirrored parts are never stored. They always share one rhythm. AI-guided mutation and crossover need Direct graph bodies.
+**Grown bodies (`developmental` encoding):** a short list of genes grows into the body: a tapering spine, left/right or radial symmetry, and a few limb types that branch into fins, paddles, claws or tentacles. Limbs of one type share their genes, so one mutation changes them all, and mirrored parts are never stored. They always share one rhythm. AI-guided mutation and crossover work on these shared genes (see above).
 
 **Climb:** the staircase is 4 m wide with 12 steps, and a creature earns one point per step it gets up, so a score of 5 means about five steps. Ending up beside the stairs earns nothing. Climbers saved when the stairs were 1.2 m wide now replay on the wide ones, and their old scores are on a different scale.
 
